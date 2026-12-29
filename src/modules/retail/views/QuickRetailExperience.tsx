@@ -25,6 +25,9 @@ import { getActiveTenant } from '../../../store/activeTenant'
 type Section = 'pos' | 'products' | 'inventory' | 'cash' | 'reports' | 'users' | 'settings'
 type CartLine = { productId: string; quantity: number }
 type RetailReceiptDraft = {
+  cashMinor: number
+  qrMinor: number
+  cashReceivedMinor: number
   method: 'cash' | 'qr' | 'mixed'
   items: Array<{ name: string; quantity: number; unit: string; totalMinor: number }>
 }
@@ -118,7 +121,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   const [reportLoadedPeriod, setReportLoadedPeriod] = useState('')
   const reportPeriod = `${reportStartDate}/${reportEndDate}/${timeZone}`
   const ticketMessage = custom?.ticketMessage
-  const baseContext = resolveBusinessDocumentContext(effectiveIdentity, { name: branchName }, { companyName, logoUrl })
+  const baseContext = resolveBusinessDocumentContext(effectiveIdentity, { name: branchName }, { companyName: effectiveIdentity?.tradeName || companyName, logoUrl: effectiveIdentity ? undefined : logoUrl })
   const documentContext = ticketMessage ? { ...baseContext, receiptFooter: ticketMessage } : baseContext
 
   useEffect(() => {
@@ -142,7 +145,10 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
     total: lastReceipt.totalMinor / 100,
     paymentMethod: lastReceipt.method === 'qr' ? 'QR (registro manual)' : lastReceipt.method === 'mixed' ? 'Mixto' : 'Efectivo',
     documentStatus: 'payment_confirmed',
-    cashReceived: lastReceipt.method === 'qr' ? undefined : (lastReceipt.totalMinor + lastReceipt.changeMinor) / 100,
+    paymentDetails: lastReceipt.method === 'mixed' ? [
+      'Efectivo: ' + money(lastReceipt.cashMinor), 'QR: ' + money(lastReceipt.qrMinor),
+    ] : undefined,
+    cashReceived: lastReceipt.method === 'qr' ? undefined : lastReceipt.cashReceivedMinor / 100,
     changeAmount: lastReceipt.changeMinor / 100,
     notes: 'Comprobante interno. No es una factura fiscal.',
   } : null, [lastReceipt])
@@ -319,7 +325,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
     const cashReceivedMinor = toMinor(cashReceivedInput || (cashMinor === null ? '' : (cashMinor / 100).toFixed(2)))
     if (cashMinor === null || qrMinor === null || cashReceivedMinor === null) { setError('Revisa los importes del pago.'); return }
     const currentReceiptDraft: RetailReceiptDraft = {
-      method,
+      method, cashMinor, qrMinor, cashReceivedMinor,
       items: saleCart.map(line => ({ name: line.product!.name, quantity: line.quantity, unit: line.product!.stockUnit, totalMinor: line.totalMinor })),
     }
     const result = await command('sale', 'recordSale', {
@@ -532,6 +538,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
           </a>
           <BusinessIdentitySettings
             key={`${tenantId}:${branchId}`}
+            branchName={branchName} ticketMessage={ticketMessage} canPrint={canPrintReport}
             initialIdentity={effectiveIdentity}
             canManage={canManageSettings}
             onSaveIdentity={saveBusinessIdentity}

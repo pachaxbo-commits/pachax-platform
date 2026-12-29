@@ -9,6 +9,7 @@ export function buildReceiptBytes(
   payload: PrintJobPayload,
   paperWidth: '58mm' | '80mm' = '80mm',
   supportsPaperCut = paperWidth === '80mm',
+  logo?: Uint8Array,
 ): Uint8Array {
   const cols = paperWidth === '58mm' ? 32 : 48
   const builder = new EscPosBuilder()
@@ -25,6 +26,8 @@ export function buildReceiptBytes(
     }
     builder.separator(cols, '=')
   }
+
+  if (logo) builder.rasterLogo(logo)
 
   // Restaurant & Branch Header
   builder.bold(true).doubleSize(true).line(payload.restaurantName)

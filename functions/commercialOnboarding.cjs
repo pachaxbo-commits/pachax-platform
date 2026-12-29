@@ -1,3 +1,4 @@
+const { belowQuickMinimum } = require('./quickPricing.cjs');
 const { createHash, createHmac } = require('node:crypto');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { FieldPath, FieldValue, Timestamp } = require('firebase-admin/firestore');
@@ -85,6 +86,7 @@ function safePublicPlan(idValue, value) {
   if (value.status !== 'published' || value.priceApproval !== 'approved'
     || !PUBLIC_TEMPLATES.some(item => item.id === value.templateId)
     || !Array.isArray(value.technicalEntitlements) || value.technicalEntitlements.length !== 0) return null;
+  if (belowQuickMinimum(value)) return null;
   const monthly = Number(value.monthlyPriceUSD);
   const annual = Number(value.annualPriceUSD);
   if (!['USD', 'BOB'].includes(value.currency) || !Number.isFinite(monthly)) return null;
@@ -534,7 +536,7 @@ async function submitCommercialInterest(db, request) {
       const isFree = plan.planKind === 'free';
       if (!['USD', 'BOB'].includes(plan.currency) || !Number.isFinite(monthlyPrice)
         || (isFree && (monthlyPrice !== 0 || !Number.isFinite(annualPrice) || annualPrice !== 0 || plan.adsRequired !== true))
-        || (!isFree && monthlyPrice <= 0)
+        || belowQuickMinimum(plan) || (!isFree && monthlyPrice <= 0)
         || !Array.isArray(plan.includedFeatures) || plan.includedFeatures.length === 0
         || plan.includedFeatures.some(feature => typeof feature !== 'string' || !feature.trim())) {
         throw new HttpsError('failed-precondition', 'El plan publicado no cumple el contrato comercial vigente.');

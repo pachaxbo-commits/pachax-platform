@@ -1,3 +1,4 @@
+import { thermalLogo } from '../../core/thermalLogo.ts'
 import type {
   ErrorClassification,
   PrinterAdapter,
@@ -127,6 +128,7 @@ export class PrintQueueManager {
     await this.storage.update(jobId, { status: 'formatting', startedAtIso: new Date().toISOString() })
 
     // Build raw ESC/POS bytes according to targetType
+    const logo = job.targetType === 'receipt' ? await thermalLogo(job.payload.logoUrl, printer.paperWidth, job.payload.thermal) : null
     let bytes: Uint8Array
     if (job.targetType === 'kitchen_ticket') {
       bytes = buildKitchenTicketBytes(job.payload, printer.paperWidth, 'COCINA')
@@ -135,7 +137,7 @@ export class PrintQueueManager {
     } else if (job.targetType === 'drawer_kick') {
       bytes = new EscPosBuilder().init().kickCashDrawer(printer.capabilities.drawerPin || 'pin2').build()
     } else {
-      bytes = buildReceiptBytes(job.payload, printer.paperWidth, printer.capabilities.supportsPaperCut)
+      bytes = buildReceiptBytes(job.payload, printer.paperWidth, printer.capabilities.supportsPaperCut, logo?.bytes)
     }
 
     // Store base64 bytes for debug/transmission
@@ -154,7 +156,8 @@ export class PrintQueueManager {
         jobId: job.id,
         bytes,
         printer,
-        jobPayload: job.payload,
+        jobPayload: job.targetType === 'receipt'
+          ? { ...job.payload, logoUrl: logo?.png, logoWidthMm: logo ? logo.width / 8 : undefined } : job.payload,
         targetType: job.targetType,
       })
       await adapter.disconnect()

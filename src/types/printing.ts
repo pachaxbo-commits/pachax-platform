@@ -118,6 +118,8 @@ export interface PrintableItemPayload {
 }
 
 export interface PrintJobPayload {
+  thermal?: import('../core/thermalLogo.ts').ThermalStyle
+  logoWidthMm?: number
   payloadSchemaVersion: number
   templateVersion: string
   restaurantName: string

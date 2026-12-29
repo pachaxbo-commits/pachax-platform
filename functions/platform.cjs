@@ -1,3 +1,4 @@
+const { belowQuickMinimum } = require('./quickPricing.cjs');
 const { randomUUID } = require('node:crypto');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { FieldPath, FieldValue, Timestamp } = require('firebase-admin/firestore');
@@ -447,6 +448,7 @@ async function publishPlan(db, request) {
   const planKind = planData.planKind === 'free' ? 'free' : 'paid';
 
   if (status === 'published') {
+    if (belowQuickMinimum(planData)) throw new HttpsError('failed-precondition', 'Los planes rápidos parten de Bs 220 mensuales.');
     if (planData.priceApproval !== 'approved') throw new HttpsError('failed-precondition', 'La tarifa requiere aprobación explícita antes de publicarse.');
     if (planKind === 'free') throw new HttpsError('failed-precondition', 'Plan Free permanece sin publicación hasta completar su flujo seguro, anuncios y controles antiabuso.');
     const template = PUBLIC_TEMPLATES.find(item => item.id === templateId);
@@ -568,6 +570,7 @@ async function savePlan(db, request) {
   if (!['USD', 'BOB'].includes(currency)) {
     throw new HttpsError('invalid-argument', 'La moneda del plan no es válida.');
   }
+  if (status === 'published' && belowQuickMinimum(plan)) throw new HttpsError('failed-precondition', 'Los planes rápidos parten de Bs 220 mensuales.');
   const priceApproval = plan.priceApproval === 'approved' ? 'approved' : 'pending';
   if (priceApproval === 'approved' && actor.operator.role !== 'platform_owner') {
     throw new HttpsError('permission-denied', 'Solo Platform Owner puede aprobar una tarifa comercial oficial.');

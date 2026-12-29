@@ -28,7 +28,7 @@ test('Alta verificada, checkout del propietario, evento repetido, vencimiento y 
     create: (ref, value) => { assert(!records.has(ref.path)); records.set(ref.path, value); },
     update: (ref, value) => Object.assign(records.get(ref.path), value) };
   const root = doc('tenants/' + tenantId);
-  const plan = { status: 'published', priceApproval: 'approved', templateId: 'retail', monthlyPriceUSD: 12,
+  const plan = { status: 'published', priceApproval: 'approved', templateId: 'retail', monthlyPriceUSD: 12, currency: 'USD',
     capabilitiesV1: { version: 1, businessType, limits: { activeUsers: 2, activeProducts: 50, activeBranches: 1 },
       features: { reports: { basic: true, detailed: false, export: false }, receipts: { digital: true },
         printing: { manual: true, kitchenAutomatic: false }, adsRequired: false } } };
@@ -60,4 +60,14 @@ test('Alta verificada, checkout del propietario, evento repetido, vencimiento y 
   assert.equal(account.subscription, 'sub');
   assert.throws(() => entitlement({ ...state, external_id: 'other' }, account, config, Date.now()));
   assert.equal(entitlement({ ...state, active_subscriptions: [] }, account, config, Date.now()+15*86400000).phase, 'expired');
+});
+
+test('El precio local nunca se cobra como dólares y un cambio de tarifa invalida la equivalencia', () => {
+  const { polarAmountMinor, belowQuickMinimum } = require('../quickPricing.cjs');
+  const plan = { templateId: 'retail', currency: 'BOB', monthlyPriceUSD: 220 };
+  assert.equal(belowQuickMinimum({ ...plan, monthlyPriceUSD: 219 }), true);
+  assert.equal(belowQuickMinimum(plan), false);
+  assert.equal(polarAmountMinor(plan), null);
+  assert.equal(polarAmountMinor(plan, '220', '3000'), 3000);
+  assert.equal(polarAmountMinor({ ...plan, monthlyPriceUSD: 390 }, '220', '3000'), null);
 });

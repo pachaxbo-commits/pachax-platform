@@ -1,3 +1,4 @@
+const { polarAmountMinor } = require('./quickPricing.cjs');
 const { randomUUID, createHash } = require('node:crypto');
 const { Timestamp, getFirestore } = require('firebase-admin/firestore');
 const { onCall, onRequest, HttpsError } = require('firebase-functions/v2/https');
@@ -46,7 +47,7 @@ async function payment(db, request, config) {
       || member.tenantId !== tenantId || member.status !== 'active' || member.roleId !== 'owner'
       || !request.auth.token.email_verified) throw new HttpsError('permission-denied', 'Solo el propietario verificado puede gestionar el pago.');
     if (tenant.retailBilling.phase === 'paid') return { portal: true };
-    const amount = Math.round(Number(plan?.monthlyPriceUSD) * 100);
+    const amount = plan && polarAmountMinor(plan, process.env.POLAR_RETAIL_APPROVED_BOB, process.env.POLAR_RETAIL_USD_MINOR);
     if (plan?.templateId !== 'retail' || plan.status !== 'published' || plan.priceApproval !== 'approved'
       || !Number.isSafeInteger(amount) || amount < 1) throw new HttpsError('failed-precondition', 'Plan no disponible.');
     if (account.checkout && checkoutValid(account.checkout, config, amount)) return { url: account.checkout.url };

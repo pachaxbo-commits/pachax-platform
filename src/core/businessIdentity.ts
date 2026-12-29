@@ -1,3 +1,4 @@
+import { thermalStyle, type ThermalStyle } from './thermalLogo.ts'
 /**
  * Canonical Business Identity & Document Context for PACHAX Platform.
  * Reusable across all business templates: restaurant_pos, hamburger_shop,
@@ -36,6 +37,7 @@ export interface BusinessIdentity {
   /** Mensaje de pie de recibo (ej. "Gracias por su preferencia · Vuelva pronto") */
   receiptFooter?: string
   /** Mostrar logotipo en el recibo (si está disponible) */
+  thermal?: ThermalStyle
   showLogo: boolean
   /** Mostrar dirección en el encabezado del comprobante */
   showAddress: boolean
@@ -62,6 +64,7 @@ export interface BusinessDocumentContext {
   website?: string
   receiptHeader?: string
   receiptFooter?: string
+  thermal?: ThermalStyle
   showLogo: boolean
   showAddress: boolean
   showPhone: boolean
@@ -185,6 +188,7 @@ export function normalizeBusinessIdentity(source?: any): BusinessIdentity {
         ? source.receiptFooter
         : DEFAULT_BUSINESS_IDENTITY.receiptFooter
     ).trim(),
+    thermal: thermalStyle(existingIdentity.thermal),
     showLogo,
     showAddress,
     showPhone,
@@ -246,6 +250,7 @@ export function buildBusinessDocumentContext(
     website: id.website || undefined,
     receiptHeader: id.receiptHeader || undefined,
     receiptFooter: id.receiptFooter || undefined,
+    thermal: thermalStyle(id.thermal),
     showLogo: id.showLogo,
     showAddress: id.showAddress,
     showPhone: id.showPhone,
@@ -341,6 +346,7 @@ export function validateBusinessIdentity(input: unknown): {
     website: website || undefined,
     receiptHeader: receiptHeader || undefined,
     receiptFooter: receiptFooter || undefined,
+    thermal: thermalStyle(raw.thermal as ThermalStyle),
     showLogo,
     showAddress,
     showPhone,

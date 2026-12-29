@@ -1,3 +1,4 @@
+import { ThermalPreview } from '../receipt/ThermalPreview'
 import { useState, useRef } from 'react'
 import { Building2, Upload, Trash2, Check, AlertCircle, FileText, Image as ImageIcon } from 'lucide-react'
 import type { BusinessIdentity } from '../../core/businessIdentity'
@@ -5,11 +6,14 @@ import { normalizeBusinessIdentity, validateBusinessIdentity } from '../../core/
 import { BRAND_PALETTES, findBrandPalette } from '../../core/brandPalettes'
 
 export function BusinessIdentitySettings({
-  initialIdentity,
+  initialIdentity, branchName, ticketMessage, canPrint = false,
   canManage,
   onSaveIdentity,
   onUploadLogo,
 }: {
+  branchName?: string
+  ticketMessage?: string
+  canPrint?: boolean
   initialIdentity?: Partial<BusinessIdentity>
   tenantId?: string
   canManage: boolean
@@ -404,6 +408,8 @@ export function BusinessIdentitySettings({
             <span>Mostrar discretamente la leyenda "Gestionado con PACHAX"</span>
           </label>
         </div>
+        <ThermalPreview identity={form} branchName={branchName} canManage={canManage} canPrint={canPrint} message={ticketMessage}
+          onChange={thermal => setForm(prev => ({ ...prev, thermal }))} />
       </section>
 
       {/* BOTÓN DE GUARDAR */}

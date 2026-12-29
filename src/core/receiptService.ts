@@ -1,3 +1,4 @@
+import { thermalLogo } from './thermalLogo.ts'
 /**
  * Canonical Digital Receipt & Share Service for PACHAX Platform.
  * Supports Android Native Share (via Capacitor), Web Share API with file,
@@ -56,9 +57,10 @@ export function canonicalReceiptToPrintJobPayload(
     templateVersion: '1.0',
     restaurantName: docContext.companyName,
     branchName: docContext.branchName || 'Sucursal principal',
-    branchAddress: docContext.address,
-    branchPhone: docContext.phone,
-    logoUrl: docContext.logoUrl,
+    branchAddress: docContext.formattedHeaderLines.length ? undefined : docContext.address,
+    branchPhone: docContext.formattedHeaderLines.length ? undefined : docContext.phone,
+    logoUrl: docContext.showLogo ? docContext.logoUrl : undefined,
+    thermal: docContext.thermal,
     headerDetails: docContext.formattedHeaderLines,
     displayNumber: receipt.receiptNumber,
     fulfillmentType: receipt.fulfillmentType,
@@ -86,6 +88,7 @@ export function canonicalReceiptToPrintJobPayload(
     changeAmount: receipt.changeAmount,
     isCopy: Boolean(receipt.isCopy),
     reprintReason: receipt.reprintReason,
+    customMessage: receipt.notes,
     footerMessage: docContext.receiptFooter,
     showManagedBy: docContext.showManagedBy,
     copies: 1,
@@ -202,26 +205,6 @@ export function buildReceiptPlainText(
 }
 
 /**
- * Carga una imagen como Data URL de forma segura (sin bloquear en caso de error).
- */
-async function loadImageDataUrlSafe(url: string): Promise<string | null> {
-  if (!url || typeof window === 'undefined') return null
-  try {
-    const response = await fetch(url, { mode: 'cors' })
-    if (!response.ok) return null
-    const blob = await response.blob()
-    return new Promise(resolve => {
-      const reader = new FileReader()
-      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null)
-      reader.onerror = () => resolve(null)
-      reader.readAsDataURL(blob)
-    })
-  } catch {
-    return null
-  }
-}
-
-/**
  * Genera un PDF térmico/digital de 80mm estilizado mediante jsPDF.
  */
 export async function generateReceiptPdf(
@@ -232,7 +215,8 @@ export async function generateReceiptPdf(
   const { jsPDF } = await import('jspdf')
 
   // Estimación de altura en milímetros para formato rollo 80mm
-  const estimatedHeight = Math.max(
+  const logo = await thermalLogo(docContext.showLogo ? docContext.logoUrl : undefined, '80mm', docContext.thermal)
+  const estimatedHeight = (logo ? logo.height / 8 + 3 : 0) + Math.max(
     140,
     95 +
       (receipt.documentStatus ? 5 : 0) +
@@ -250,18 +234,11 @@ export async function generateReceiptPdf(
 
   let cursorY = 8
 
-  // Intentar cargar e incrustar el logo si está habilitado
-  if (docContext.showLogo && docContext.logoUrl) {
-    try {
-      const logoData = await loadImageDataUrlSafe(docContext.logoUrl)
-      if (logoData) {
-        doc.addImage(logoData, 'PNG', 28, cursorY, 24, 14, undefined, 'FAST')
-        cursorY += 16
-      }
-    } catch {
-      // Si falla, el recibo se genera normalmente con datos textuales
-    }
+  if (logo) {
+    doc.addImage(logo.png, 'PNG', 40 - logo.width / 16, cursorY, logo.width / 8, logo.height / 8, undefined, 'FAST')
+    cursorY += logo.height / 8 + 3
   }
+
 
   // Nombre de empresa
   doc.setFont('helvetica', 'bold')

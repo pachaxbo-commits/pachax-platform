@@ -1,3 +1,4 @@
+import { ReceiptLogo } from './ThermalPreview'
 import { useState } from 'react'
 import { Printer, Share2, Download, Check } from 'lucide-react'
 import { Modal } from '../ui/Modal'
@@ -152,16 +153,7 @@ export function CanonicalReceiptModal({
         <div className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4 sm:p-5 font-mono text-xs text-slate-800 shadow-inner space-y-3">
           {/* Logo y Encabezado de Empresa */}
           <div className="text-center space-y-1">
-            {documentContext.showLogo && documentContext.logoUrl ? (
-              <img
-                src={documentContext.logoUrl}
-                alt="Logo"
-                className="max-h-12 max-w-[140px] mx-auto object-contain mb-2"
-                onError={(e) => {
-                  ;(e.target as HTMLElement).style.display = 'none'
-                }}
-              />
-            ) : null}
+            <ReceiptLogo context={documentContext} />
 
             <h3 className="font-bold text-sm tracking-wide text-slate-900 font-sans uppercase">
               {documentContext.companyName}

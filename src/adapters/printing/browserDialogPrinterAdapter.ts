@@ -49,8 +49,8 @@ export function printHtmlViaBrowser(html: string): Promise<boolean> {
       } catch {}
     }
 
-    // Esperar brevemente a que el render esté completo antes de abrir el diálogo
-    setTimeout(() => {
+    const decoded = Array.from(doc.images, image => image.decode().catch(() => undefined))
+    void Promise.race([Promise.all(decoded), new Promise(done => setTimeout(done, 3500))]).then(() => {
       try {
         iframe.contentWindow?.focus()
         iframe.contentWindow?.print()
@@ -62,7 +62,7 @@ export function printHtmlViaBrowser(html: string): Promise<boolean> {
         cleanup()
         resolve(false)
       }
-    }, 150)
+    })
   })
 }
 
@@ -142,7 +142,7 @@ export function buildReceiptHtml(payload: PrintJobPayload, paperWidth: '58mm' | 
   <title>Ticket #${escapeHtml(payload.displayNumber || '')}</title>
   <style>
     @page { size: ${paperWidth} auto; margin: 3mm; }
-    @media print { body { width: 100%; margin: 0; } }
+    @media print { body { max-width: 100%; } }
     body {
       width: ${contentWidth};
       margin: 0 auto;
@@ -159,12 +159,13 @@ export function buildReceiptHtml(payload: PrintJobPayload, paperWidth: '58mm' | 
     .separator { border-top: 1px dashed #000; margin: 5px 0; }
     .flex-row { display: flex; justify-content: space-between; }
     .item-line { margin: 3px 0; }
+    body { overflow-wrap: anywhere; }
     .reprint-badge { font-size: 13px; font-weight: 900; }
   </style>
 </head>
 <body>
   ${isReprint ? '<div class="text-center bold reprint-badge">*** REIMPRESION - COPIA ***</div><div class="separator"></div>' : ''}
-  ${payload.logoUrl ? `<div class="text-center" style="margin-bottom: 4px;"><img src="${escapeHtml(payload.logoUrl)}" alt="Logo" style="max-height: 48px; max-width: 120px; margin: 0 auto; display: block; object-fit: contain;" onerror="this.style.display='none'" /></div>` : ''}
+  ${payload.logoUrl ? `<div class="text-center" style="margin-bottom: 4px;"><img src="${escapeHtml(payload.logoUrl)}" alt="Logo" style="width: ${Math.min(72, Math.max(1, Number(payload.logoWidthMm) || 45))}mm; max-width: 100%; max-height: 36mm; height: auto; image-rendering: pixelated; margin: 0 auto; display: block; object-fit: contain;" onerror="this.style.display='none'" /></div>` : ''}
   <div class="text-center bold headline">${escapeHtml(payload.restaurantName || 'PACHAX')}</div>
   ${payload.branchName ? `<div class="text-center">${escapeHtml(payload.branchName)}</div>` : ''}
   ${payload.headerDetails?.length ? payload.headerDetails.map(d => `<div class="text-center" style="font-size: 10px;">${escapeHtml(d)}</div>`).join('') : ''}
@@ -185,18 +186,23 @@ export function buildReceiptHtml(payload: PrintJobPayload, paperWidth: '58mm' | 
   <div class="separator"></div>
   ${payload.items.map(item => `
     <div class="item-line">
-      <div>${escapeHtml(item.quantity)}x ${escapeHtml(item.name)}</div>
-      <div class="text-right">${escapeHtml(item.lineTotal.toFixed(2))} Bs</div>
+      <div class="bold">${escapeHtml(item.name)}</div>
+      <div class="flex-row"><span>${escapeHtml(item.quantity)} ${escapeHtml(item.unitLabel === 'unit' ? 'ud' : item.unitLabel || '')}</span><span>${escapeHtml(item.lineTotal.toFixed(2))} Bs</span></div>
     </div>
   `).join('')}
   <div class="separator"></div>
+  ${payload.discountTotal > 0 ? '<div class="flex-row"><span>DESCUENTO</span><span>−' + payload.discountTotal.toFixed(2) + ' Bs</span></div>' : ''}
+  ${payload.deliveryFee > 0 ? '<div class="flex-row"><span>ENVÍO</span><span>' + payload.deliveryFee.toFixed(2) + ' Bs</span></div>' : ''}
   <div class="flex-row bold" style="font-size: 14px; margin-top: 4px;">
     <span>TOTAL:</span>
     <span>${escapeHtml(payload.grandTotal.toFixed(2))} Bs</span>
   </div>
   ${payload.paymentMethod ? `<div class="flex-row" style="margin-top: 4px;"><span class="bold">PAGO:</span><span>${escapeHtml(payload.paymentMethod)}</span></div>` : ''}
+  ${payload.cashReceived != null ? '<div class="flex-row"><span>RECIBIDO</span><span>' + payload.cashReceived.toFixed(2) + ' Bs</span></div>' : ''}
+  ${payload.changeAmount ? '<div class="flex-row"><span>CAMBIO</span><span>' + payload.changeAmount.toFixed(2) + ' Bs</span></div>' : ''}
   ${payload.paymentDetails?.length ? payload.paymentDetails.map(d => `<div class="text-right" style="font-size: 11px;">${escapeHtml(d)}</div>`).join('') : ''}
   <div class="separator"></div>
+  ${payload.customMessage ? '<div class="text-center">' + escapeHtml(payload.customMessage) + '</div>' : ''}
   <div class="text-center" style="margin-top: 6px; font-size: 11px;">${escapeHtml(payload.footerMessage || '¡Gracias por su preferencia!')}</div>
   ${payload.showManagedBy !== false ? '<div class="text-center" style="margin-top: 4px; font-size: 9px; color: #555;">Gestionado con PACHAX</div>' : ''}
 </body>

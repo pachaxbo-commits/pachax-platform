@@ -122,6 +122,14 @@ function businessIdentity(input = {}, existing = {}, tenantName = '', tenantBran
   if (input.receiptHeader !== undefined) result.receiptHeader = typeof input.receiptHeader === 'string' ? input.receiptHeader.trim().slice(0, 120) : '';
   if (input.receiptFooter !== undefined) result.receiptFooter = typeof input.receiptFooter === 'string' ? input.receiptFooter.trim().slice(0, 120) : '';
 
+  if (input.thermal !== undefined) {
+    const { width, threshold, invert } = input.thermal || {};
+    if (!Number.isInteger(width) || width < 35 || width > 100 || !Number.isInteger(threshold)
+      || threshold < 40 || threshold > 240 || typeof invert !== 'boolean') {
+      throw new HttpsError('invalid-argument', 'Ajustes de impresión térmica no válidos.');
+    }
+    result.thermal = { width, threshold, invert };
+  }
   if (input.showLogo !== undefined) result.showLogo = Boolean(input.showLogo);
   if (input.showAddress !== undefined) result.showAddress = Boolean(input.showAddress);
   if (input.showPhone !== undefined) result.showPhone = Boolean(input.showPhone);

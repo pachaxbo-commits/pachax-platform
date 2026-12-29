@@ -1,3 +1,4 @@
+const { belowQuickMinimum } = require('./quickPricing.cjs');
 const { Timestamp, FieldValue } = require('firebase-admin/firestore');
 const { HttpsError } = require('firebase-functions/v2/https');
 const { normalizeCapabilitiesV1 } = require('./commercialCapabilities.cjs');
@@ -14,7 +15,7 @@ async function startTrial(tx, db, root, tenant, user, agreement) {
   const planKey = id(process.env.RETAIL_TRIAL_PLAN_ID);
   const plan = (await tx.get(db.doc('platformPlans/' + planKey))).data();
   if (plan?.templateId !== 'retail' || plan.status !== 'published' || plan.priceApproval !== 'approved'
-    || (plan.technicalEntitlements || []).length || !(Number(plan.monthlyPriceUSD) > 0)) {
+    || belowQuickMinimum(plan) || (plan.technicalEntitlements || []).length || !(Number(plan.monthlyPriceUSD) > 0)) {
     throw new HttpsError('failed-precondition', 'No hay un plan de comercio aprobado para esta prueba.');
   }
   const until = Timestamp.fromMillis(Date.now() + 14 * 86400000);

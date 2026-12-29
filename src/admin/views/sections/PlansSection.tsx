@@ -147,9 +147,10 @@ function PlanWizardEditor({
     (p) => p.id !== formData.id && p.status === 'published' && p.planKind !== 'free',
   ).length
 
+  const quickMinimum = isPaid && formData.currency === 'BOB' && ['retail', 'hamburger'].includes(formData.templateId)
   const pricingReady =
     isPaid &&
-    monthlyNum > 0 &&
+    monthlyNum > 0 && (!quickMinimum || monthlyNum >= 220) &&
     annualNum > 0 &&
     formData.annualPriceUnit === 'annual_total_12_months'
 
@@ -644,10 +645,11 @@ function PlanWizardEditor({
             </label>
 
             <label className="text-xs font-bold text-slate-700">
+              {quickMinimum && <span className="block text-xs font-normal">Planes rápidos desde Bs 220 al mes</span>}
               Precio mensual ({formData.currency === 'BOB' ? 'Bs' : 'USD'})
               <input
                 type="number"
-                min={0}
+                min={quickMinimum ? 220 : 0}
                 step="0.01"
                 disabled={!isPaid}
                 value={isPaid ? formData.monthlyPriceUSD : 0}

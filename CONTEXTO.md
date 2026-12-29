@@ -1,5 +1,9 @@
 # Continuidad del proyecto PACHAX
 
+## Comercio · tickets y precios · 29/12/2026
+
+Segunda fase en rama. Vista previa térmica y logo monocromo de empresa en 58/80 mm, plantillas rápidas desde Bs 220, precio de Polar en USD separado. Prueba de vista previa móvil y raster en Chromium. Sin cambios en Expreso Punata, datos comerciales ni producción. Ver [alcance y pendientes](docs/COMERCIO-POLAR.md).
+
 ## Comercio y Polar · rama de trabajo 29/12/2026
 
 Primera fase sin despliegue. Personalización por empresa mediante soporte auditado, etiquetas Code 128 y lector por SKU, páginas legales, registro verificado y prueba limitada a comercio, pago mensual y webhook. Registro y cobros cerrados por defecto. Ver [configuración y pendientes](docs/COMERCIO-POLAR.md). TypeScript, lint de las pantallas modificadas, compilación Vite de emulador y pruebas simuladas de retailLaunch. Pendientes la validación real en sandbox y la impresora física.

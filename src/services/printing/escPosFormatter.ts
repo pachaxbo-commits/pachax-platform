@@ -57,6 +57,11 @@ export function centerText(text: string, width: number): string {
 export class EscPosBuilder {
   private bytes: number[] = []
 
+  rasterLogo(bytes: Uint8Array) {
+    for (const byte of bytes) this.bytes.push(byte)
+    return this
+  }
+
   constructor() {
     this.init()
   }

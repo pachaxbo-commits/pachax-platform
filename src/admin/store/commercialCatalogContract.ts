@@ -45,6 +45,7 @@ export function filterPublicCommercialPlans<T extends PublicPlan>(plans: T[]): T
 
     if (plan.planKind === 'free') return monthly === 0 && Number.isFinite(annual) && annual === 0 && plan.adsRequired === true ? [plan] : []
     if (plan.planKind !== 'paid' || monthly <= 0) return []
+    if (['retail', 'hamburger'].includes(plan.templateId) && plan.currency === 'BOB' && monthly < 220) return []
 
     // Old catalog rows may contain an annual field whose unit was never recorded.
     // Keep the approved monthly offer, but never expose or infer the ambiguous annual amount.
