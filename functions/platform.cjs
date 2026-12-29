@@ -14,6 +14,7 @@ function resolveAdminAuth() {
 const { BusinessTemplateRegistry } = require('./generated/templates.js');
 const { PUBLIC_TEMPLATES, OFFICIAL_COMMERCIAL_TEMPLATES, PLAN_ELIGIBLE_TEMPLATE_IDS } = require('./generated/publicTemplates.js');
 const { id } = require('./authorization.cjs');
+const { retailCustomization } = require('./retailCustomization.cjs');
 const { settingsPatch } = require('./tenants.cjs');
 const { platformActor, cleanText, auditPlatform } = require('./platformAuthorization.cjs');
 const commercialOnboarding = require('./commercialOnboarding.cjs');
@@ -244,6 +245,14 @@ async function supportUpdateSettings(db, request) {
     const tenantRef = db.doc(`tenants/${session.tenantId}`);
     const tenantSnap = await tx.get(tenantRef);
     if (!tenantSnap.exists) throw new HttpsError('not-found', 'Empresa no encontrada.');
+    if (request.data.retailCustomization !== undefined) {
+      const value = retailCustomization(session, tenantSnap.data(), request.data.tenantId, request.data.retailCustomization);
+      if (!value) throw new HttpsError('invalid-argument', 'Verifica la empresa, la sesión y los textos de comercio.');
+      tx.update(tenantRef, { 'configuration.retailCustomization': value, updatedAt: FieldValue.serverTimestamp() });
+      auditPlatform(db, tx, actor, 'support.retailCustomization.updated', { tenantId: session.tenantId, reason: session.reason,
+        resource: tenantRef.path, metadata: { sessionId: session.id, fields: Object.keys(value) } });
+      return;
+    }
     const patch = settingsPatch(tenantSnap.data(), request.data?.changes || {});
     patch.updatedAt = FieldValue.serverTimestamp();
     tx.update(tenantRef, patch);

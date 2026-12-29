@@ -1,3 +1,5 @@
+import { RetailLabels } from './RetailLabels'
+import { OFFICIAL_WHATSAPP } from '../../../public/config/pricingConfig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Boxes, Building2, ChartNoAxesCombined, LoaderCircle, PackagePlus, RefreshCw, ShoppingCart, Users, Wallet } from 'lucide-react'
 import { authorizeReportAction, createRetailMember, loadRetailReportPage, loadRetailState, runRetailCommand, subscribeRetailMembers, updateRetailMember, type RetailReportPage, type RetailTenantMember, type RetailTenantProduct, type RetailTenantSale, type RetailTenantState } from '../data/retailRepository'
@@ -73,6 +75,8 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   const [notice, setNotice] = useState('')
   const [operationIds, setOperationIds] = useState<Record<string, string>>({})
   const [retry, setRetry] = useState<{ key: string; command: Parameters<typeof runRetailCommand>[2]; payload: Record<string, unknown>; id: string } | null>(null)
+  const [labelId, setLabelId] = useState('')
+  const labelProduct = state.products.find(product => product.id === labelId)
   const [search, setSearch] = useState('')
   const [weightInputs, setWeightInputs] = useState<Record<string, string>>({})
   const [members, setMembers] = useState<RetailTenantMember[]>([])
@@ -97,6 +101,8 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   const [countedCash, setCountedCash] = useState('')
   const timeZone = getActiveTenant()?.tenant.configuration?.timezone || 'America/La_Paz'
   const activeTenantContext = getActiveTenant()
+  const custom = activeTenantContext?.tenantId === tenantId && activeTenantContext.branchId === branchId
+    ? activeTenantContext.tenant.configuration?.retailCustomization : undefined
   const canManageSettings = activeTenantContext?.tenantId === tenantId
     && activeTenantContext.branchId === branchId
     && activeTenantContext.permissions.includes('settings.manage')
@@ -111,7 +117,9 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   const [reportPageCount, setReportPageCount] = useState(0)
   const [reportLoadedPeriod, setReportLoadedPeriod] = useState('')
   const reportPeriod = `${reportStartDate}/${reportEndDate}/${timeZone}`
-  const documentContext = useMemo(() => resolveBusinessDocumentContext(effectiveIdentity, { name: branchName }, { companyName, logoUrl }), [effectiveIdentity, branchName, companyName, logoUrl])
+  const ticketMessage = custom?.ticketMessage
+  const baseContext = resolveBusinessDocumentContext(effectiveIdentity, { name: branchName }, { companyName, logoUrl })
+  const documentContext = ticketMessage ? { ...baseContext, receiptFooter: ticketMessage } : baseContext
 
   useEffect(() => {
     initializePrinting(tenantId, branchId)
@@ -290,6 +298,20 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
     })
   }
 
+  const scan = () => {
+    const code = search.trim()
+    if (!code || saving) return
+    const matches = state.products.filter(product => product.sku === code)
+    if (matches.length !== 1) return setError(matches.length ? 'SKU duplicado. Identifica el producto antes de vender.' : 'No se encontró ese SKU.')
+    const product = matches[0]
+    if (!state.activeShift) return setError('Abre la caja para vender.')
+    if (product.soldBy === 'weight') return setError('Ingresa el peso del producto seleccionado.')
+    if ((cart.find(item => item.productId === product.id)?.quantity || 0) >= product.stockBase) return setError('Stock insuficiente.')
+    setError('')
+    addToCart(product, 1)
+    setSearch('')
+  }
+
   const submitSale = async () => {
     if (!saleCart.length || !state.activeShift) return
     const cashMinor = method === 'cash' ? cartTotal : method === 'qr' ? 0 : toMinor(cashMinorInput)
@@ -392,7 +414,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   return <main className="min-h-screen bg-slate-50 px-3 py-4 sm:px-6 sm:py-6">
     <div className="mx-auto max-w-7xl space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-xs sm:p-5">
-        <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Comercio / Venta rápida</p><h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">{effectiveIdentity?.tradeName || companyName}</h1><p className="mt-1 text-sm text-slate-600">{userName} · {role} · {branchName}</p></div>
+        <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{custom?.heading || 'Comercio / Venta rápida'}</p><h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">{effectiveIdentity?.tradeName || companyName}</h1><p className="mt-1 text-sm text-slate-600">{userName} · {role} · {branchName}</p></div>
         <button type="button" onClick={() => void refresh()} disabled={loading || saving} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"><RefreshCw size={16} className={loading ? 'animate-spin' : ''} />Actualizar</button>
       </header>
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">{error}{retry && <button type="button" onClick={() => void retryLast()} disabled={saving} className="ml-2 font-bold underline">Reintentar operación</button>}</div>}
@@ -401,9 +423,12 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
         {visibleTabs.map(tab => { const Icon = tab.icon; return <button key={tab.id} type="button" onClick={() => setSection(tab.id)} aria-current={activeSection === tab.id ? 'page' : undefined} className={`inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg px-3 text-sm font-semibold ${activeSection === tab.id ? 'bg-slate-900 text-white' : 'text-slate-700 hover:bg-slate-100'}`}><Icon size={16} />{tab.label}</button> })}
       </nav>
       {loading ? <div className="flex min-h-48 items-center justify-center gap-2 text-sm text-slate-600"><LoaderCircle className="animate-spin" />Cargando información de la empresa…</div> : <>
+        {activeSection === 'pos' && custom?.cashierNotice && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-950 break-words">{custom.cashierNotice}</p>}
         {activeSection === 'pos' && <section className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(300px,0.8fr)]">
           <div className="space-y-3 rounded-2xl border bg-white p-4 sm:p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Punto de venta</h2><p className="text-sm text-slate-600">Busca por nombre o SKU. Los productos se descuentan desde el servidor.</p></div><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Buscar producto o SKU" className="min-h-10 w-full rounded-lg border px-3 sm:w-64" /></div>
+            <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="text-lg font-bold">Punto de venta</h2><p className="text-sm text-slate-600">Busca por nombre o SKU. Los productos se descuentan desde el servidor.</p></div><input value={search} onChange={event => setSearch(event.target.value)} onKeyDown={event => {
+              if (event.key === 'Enter' && !event.repeat && !event.nativeEvent.isComposing) { event.preventDefault(); scan() }
+            }} placeholder="Buscar o escanear SKU" className="min-h-10 w-full rounded-lg border px-3 sm:w-64" /></div>
             {!state.activeShift && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Abre una caja antes de registrar ventas.</p>}
             <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{filteredProducts.map(product => <article key={product.id} className="rounded-xl border p-3"><div className="flex justify-between gap-2"><strong className="text-sm">{product.name}</strong><span className="text-xs text-slate-500">{product.sku || '—'}</span></div><p className="mt-1 text-xs text-slate-600">{product.category} · {product.soldBy === 'weight' ? 'por kg' : 'por unidad'}</p><p className="mt-2 font-bold">{money(product.priceMinor)}{product.soldBy === 'weight' ? ' / kg' : ''}</p><p className="text-xs text-slate-600">Stock: {product.stockBase} {product.stockUnit}</p>{product.soldBy === 'unit' ? <button type="button" disabled={!state.activeShift || saving} onClick={() => addToCart(product, 1)} className="mt-3 min-h-10 w-full rounded-lg bg-blue-700 px-3 text-sm font-bold text-white disabled:opacity-50">Agregar unidad</button> : <label className="mt-3 block text-xs text-slate-600">Peso a agregar (g)<input type="number" min="1" step="1" value={weightInputs[product.id] || ''} onChange={event => setWeightInputs(current => ({ ...current, [product.id]: event.target.value }))} aria-label={`Peso de ${product.name} en gramos`} className="mt-1 min-h-10 w-full rounded border px-2" /><button type="button" disabled={!state.activeShift || saving || !Number.isSafeInteger(Number(weightInputs[product.id])) || Number(weightInputs[product.id]) <= 0} onClick={() => { const grams = Number(weightInputs[product.id]); addToCart(product, grams); setWeightInputs(current => ({ ...current, [product.id]: '' })) }} className="mt-1 min-h-10 w-full rounded-lg border font-semibold disabled:opacity-50">Agregar peso</button></label>}</article>)}</div>
             {filteredProducts.length === 0 && <p className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-600">No hay productos. Administración puede registrarlos en Productos.</p>}
@@ -430,7 +455,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
           <div className="overflow-x-auto rounded-2xl border bg-white p-4 sm:p-5">
             <h2 className="mb-3 text-lg font-bold">Productos activos ({state.products.length})</h2>
             <table className="w-full min-w-[700px] text-left text-sm"><thead><tr className="border-b text-xs text-slate-500"><th className="p-2">Producto</th><th className="p-2">SKU</th><th className="p-2">Venta</th><th className="p-2">Precio</th><th className="p-2">Existencia</th><th className="p-2">Acción</th></tr></thead>
-              <tbody>{state.products.map(product => <tr key={product.id} className="border-b"><td className="p-2 font-semibold">{product.name}</td><td className="p-2">{product.sku || '—'}</td><td className="p-2">{product.soldBy === 'weight' ? 'Peso' : 'Unidad'}</td><td className="p-2">{money(product.priceMinor)}{product.soldBy === 'weight' ? ' / kg' : ''}</td><td className="p-2">{product.stockBase} {product.stockUnit}</td><td className="p-2"><button type="button" disabled={saving} onClick={() => void archiveRetailProduct(product)} className="min-h-9 rounded border border-amber-300 px-3 text-xs font-semibold text-amber-900 disabled:opacity-50">Archivar</button></td></tr>)}</tbody>
+              <tbody>{state.products.map(product => <tr key={product.id} className="border-b"><td className="p-2 font-semibold">{product.name}</td><td className="p-2">{product.sku || '—'}</td><td className="p-2">{product.soldBy === 'weight' ? 'Peso' : 'Unidad'}</td><td className="p-2">{money(product.priceMinor)}{product.soldBy === 'weight' ? ' / kg' : ''}</td><td className="p-2">{product.stockBase} {product.stockUnit}</td><td className="p-2"><button type="button" className="mr-2 min-h-9 rounded border px-3 text-xs font-semibold" disabled={!canPrintReport} onClick={() => setLabelId(product.id)}>Etiquetas</button><button type="button" disabled={saving} onClick={() => void archiveRetailProduct(product)} className="min-h-9 rounded border border-amber-300 px-3 text-xs font-semibold text-amber-900 disabled:opacity-50">Archivar</button></td></tr>)}</tbody>
             </table>
             {state.products.length === 0 && <p className="rounded-xl border border-dashed p-6 text-center text-sm text-slate-600">No hay productos activos en esta sucursal.</p>}
             {state.archivedProducts.length > 0 && <section className="mt-5 border-t pt-4">
@@ -500,6 +525,11 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
         </section>}
         {activeSection === 'settings' && canManageSettings && <section className="space-y-5">
           <header><h2 className="text-xl font-bold text-slate-900">Configuración de la empresa</h2><p className="mt-1 text-sm text-slate-600">Identidad y comprobantes del negocio; la configuración de impresora se guarda localmente en este navegador y sucursal.</p></header>
+          <a className="inline-block rounded-xl bg-slate-900 px-4 py-3 text-sm font-semibold text-white"
+            target="_blank" rel="noopener noreferrer"
+            href={OFFICIAL_WHATSAPP.buildUrl('Hola PACHAX, quiero cotizar una personalización exclusiva para mi negocio ' + companyName + '.')}>
+            Solicitar una personalización por WhatsApp
+          </a>
           <BusinessIdentitySettings
             key={`${tenantId}:${branchId}`}
             initialIdentity={effectiveIdentity}
@@ -524,6 +554,9 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
         </section>}
       </>}
     </div>
+    {canPrintReport && labelProduct && <RetailLabels product={labelProduct} company={documentContext.companyName}
+      duplicate={state.products.some(p => p.id !== labelId && p.sku === labelProduct.sku)}
+      onClose={() => setLabelId('')} />}
     {receiptData && <CanonicalReceiptModal
       isOpen={receiptOpen}
       onClose={() => setReceiptOpen(false)}

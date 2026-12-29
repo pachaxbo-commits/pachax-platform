@@ -7,6 +7,9 @@ const { processCommand } = require("./operations.cjs");
 const { LEGACY_FUNCTIONS_REGION } = require("./regions.cjs");
 const { prepareCleanDelivery, executeCleanDelivery } = require("./maintenance.cjs");
 initializeApp();
+const { retailPayment, retailPolarWebhook } = require('./retailPolar.cjs');
+exports.retailPayment = retailPayment;
+exports.retailPolarWebhook = retailPolarWebhook;
 // TODO remove legacy restaurants/pachax entrypoints after all historical suites are migrated.
 Object.assign(exports, require('./tenantEntrypoints.cjs'));
 exports.processPachaxOperation = onDocumentCreated(

@@ -40,6 +40,11 @@ export function TrustFooter() {
       </div>
       <div className="pachax-footer-legal">
         <span>© 2026 PACHAX. Todos los derechos reservados.</span>
+        <nav className="flex flex-wrap justify-center gap-4 text-sm underline" aria-label="Información legal">
+          <a href="/terminos.html">Términos de uso</a>
+          <a href="/privacidad.html">Política de privacidad</a>
+          <a href="/reembolsos.html">Cancelaciones y reembolsos</a>
+        </nav>
         <span>Bolivia</span>
       </div>
     </footer>

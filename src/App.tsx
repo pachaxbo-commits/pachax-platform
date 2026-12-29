@@ -1,3 +1,4 @@
+import { RetailPayment } from './components/billing/RetailPayment'
 import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { DistributionApp } from './modules/distribution/views/DistributionApp'
@@ -263,6 +264,9 @@ function App() {
   const billingAccessBlocked = billingEnforced
     && (!['active', 'overdue'].includes(billingStatus || '') || !Number.isFinite(accessUntilMillis) || billingClock >= accessUntilMillis)
 
+  const retailBilling = activeTenant?.tenantId === auth.tenantId && activeTenant.tenant.retailBilling
+    ? <RetailPayment key={auth.tenantId} tenant={activeTenant.tenant} until={accessUntilMillis} /> : null
+
   if (billingAccessBlocked) {
     const isTenantOwner = (activeTenant?.role || auth.member.role) === 'owner'
     return <div className="min-h-screen bg-slate-50">
@@ -273,7 +277,7 @@ function App() {
           <h1 className="mt-2 text-xl font-bold text-slate-950">Regulariza la suscripción de esta empresa</h1>
           <p className="mt-2 text-sm text-slate-700">Los datos de la empresa se conservan. Las operaciones quedan bloqueadas hasta que PACHAX regularice el estado comercial.</p>
           {isTenantOwner
-            ? <TenantBillingPortal tenantId={auth.tenantId} role="owner" regularizationOnly />
+            ? retailBilling ?? <TenantBillingPortal tenantId={auth.tenantId} role="owner" regularizationOnly />
             : <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-950">Contacta al propietario de la empresa para revisar la suscripción. El personal operativo no accede a datos de facturación.</p>}
         </section>
       </main>
@@ -359,7 +363,8 @@ function App() {
     return (
       <div className="min-h-screen flex flex-col w-full bg-[#FAF9F6]">
         {headerBar}
-        <TenantBillingPortal tenantId={auth.tenantId} role={activeTenant?.role || auth.member.role} />
+        {retailBilling ? ((activeTenant?.role || auth.member.role) === 'owner' && retailBilling)
+          : <TenantBillingPortal tenantId={auth.tenantId} role={activeTenant?.role || auth.member.role} />}
         <div className="flex-1 w-full">
           <QuickRetailExperience
             key={`${auth.tenantId}:${auth.member.uid}:${activeTenant?.branchId || auth.member.branchId || 'main'}:${activeTenant?.role || auth.member.role}`}

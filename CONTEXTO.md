@@ -1,5 +1,10 @@
 # Continuidad del proyecto PACHAX
 
+## Comercio y Polar · rama de trabajo 29/12/2026
+
+Primera fase sin despliegue. Personalización por empresa mediante soporte auditado, etiquetas Code 128 y lector por SKU, páginas legales, registro verificado y prueba limitada a comercio, pago mensual y webhook. Registro y cobros cerrados por defecto. Ver [configuración y pendientes](docs/COMERCIO-POLAR.md). TypeScript, lint de las pantallas modificadas, compilación Vite de emulador y pruebas simuladas de retailLaunch. Pendientes la validación real en sandbox y la impresora física.
+
+
 ## Preparación comercial — estado vigente (09/11/2026)
 
 - Entrega B: PR #37 borrador, rama `codex/commercial-admin-center-20261109`, commit funcional `99d6f3bee7a63e2e08d21887b9ce5a11cec488e2`; centro solo lectura del Platform Owner con ocho áreas, estados leídos del servidor y enlaces a pantallas existentes. TypeScript, ESLint, build emulador/aislamiento, tests de contrato/presentación y navegador autenticado en Emulator (390/1440 px) pasan; capturas en `docs/commercial-admin-evidence/`. CI fija Node 22 y Firebase CLI. No publica, cobra, abre captación ni crea empresas.

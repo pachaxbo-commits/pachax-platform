@@ -87,6 +87,7 @@
     "cordova-plugin-bluetooth-serial": "^0.4.7",
     "exceljs": "^4.4.0",
     "firebase": "^12.15.0",
+    "jsbarcode": "^3.12.3",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.8",
     "lucide-react": "^1.21.0",

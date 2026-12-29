@@ -43,6 +43,15 @@ exports.tenantGateway = onCall(options, async request => {
     case 'authorizeReportCapability': return authorizeReportCapability(db, request);
     case 'restaurantCommand': return executeRestaurantCommand(db, request);
     case 'nightclubCommand': return executeNightclubCommand(db, request);
+    case 'startRetailTrial': {
+      authenticated(request);
+      const { agreement, ...data } = request.data;
+      if (process.env.RETAIL_TRIAL_ENABLED !== 'true' || data.businessType !== 'gelateria_weight_cafe') {
+        throw new HttpsError('failed-precondition', 'El registro de pruebas aún no está abierto.');
+      }
+      assertProvisionableTemplate(data.businessType);
+      return onboarding.completeOnboarding(db, auth, { auth: request.auth, data }, { agreement });
+    }
     case 'completeOnboarding': {
       authenticated(request);
       assertPublicTenantCreationClosed();

@@ -50,8 +50,8 @@ export interface TenantRoleRecord {
 
 export interface TenantDetailResponse {
   tenant: RealTenantRecord & {
-    branding?: Record<string, any>
-    configuration?: Record<string, any>
+    branding?: Record<string, string>
+    configuration?: { retailCustomization?: Record<string, string> }
     templateVersion?: string
   }
   members: TenantMemberRecord[]
@@ -623,6 +623,39 @@ export function ClientsSection() {
                       </div>
                     )}
                   </div>
+
+                  {activeSession?.mode === 'editing' && activeSession.tenantId === selectedTenantId
+                    && tenantDetailData.tenant.tenantId === selectedTenantId
+                    && tenantDetailData.tenant.businessType === 'gelateria_weight_cafe' && (
+                    <form key={activeSession.id} className="space-y-3 rounded-xl border border-slate-200 p-4 text-sm"
+                      onSubmit={async event => {
+                        event.preventDefault()
+                        const data = new FormData(event.currentTarget)
+                        const retailCustomization = Object.fromEntries(['heading', 'cashierNotice', 'ticketMessage'].map(key => [key, String(data.get(key) ?? '')]))
+                        setSupportLoading(true)
+                        setSupportError(null)
+                        setSupportFeedback(null)
+                        try {
+                          await gateway('platformGateway', { action: 'supportUpdateSettings', sessionId: activeSession.id,
+                            tenantId: activeSession.tenantId, retailCustomization })
+                          setTenantDetailData(prev => prev?.tenant.tenantId === activeSession.tenantId
+                            ? { ...prev, tenant: { ...prev.tenant, configuration: { ...prev.tenant.configuration, retailCustomization } } } : prev)
+                          setSupportFeedback('Cambios guardados para ' + tenantDetailData.tenant.name + '. Vuelve a abrir el comercio para verlos.')
+                        } catch (error) {
+                          setSupportError(error instanceof Error ? error.message : 'No se pudo guardar la personalización.')
+                        } finally { setSupportLoading(false) }
+                      }}>
+                      <h3 className="font-bold">Personalización exclusiva de {tenantDetailData.tenant.name}</h3>
+                      <p>Deja un campo vacío para volver al valor de la plantilla.</p>
+                      {([['heading', 'Encabezado del comercio', 48], ['cashierNotice', 'Aviso interno en caja', 180],
+                        ['ticketMessage', 'Mensaje al cliente en el ticket', 96]] as const).map(([key, label, max]) =>
+                        <label key={key} className="block">{label}
+                          <input name={key} className="mt-1 block w-full rounded-lg border border-slate-300 p-2" maxLength={max}
+                            disabled={supportLoading} defaultValue={tenantDetailData.tenant.configuration?.retailCustomization?.[key] || ''} />
+                        </label>)}
+                      <button type="submit" disabled={supportLoading} className="rounded-lg bg-slate-900 px-4 py-2 text-white">Guardar solo en esta empresa</button>
+                    </form>
+                  )}
 
                   {/* Resumen General y Branding */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

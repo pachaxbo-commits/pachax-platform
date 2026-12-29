@@ -54,7 +54,7 @@ function response(tenantId, template) {
   };
 }
 
-async function completeOnboarding(db, auth, request) {
+async function completeOnboarding(db, auth, request, trial = null) {
   const uid = authenticated(request);
   const input = request.data || {};
   if (Object.keys(input).some(key => !ALLOWED_FIELDS.has(key))) {
@@ -149,6 +149,7 @@ async function completeOnboarding(db, auth, request) {
       roleId: 'owner', status: 'active', branchIds: ['main'], routeIds: [], createdAt: now, createdBy: uid,
     };
 
+    if (trial) await require('./retailTrial.cjs').startTrial(tx, db, root, tenantData, user, trial.agreement);
     tx.create(root, tenantData);
     tx.create(memberRef, membership);
     tx.create(branchRef, { tenantId, id: 'main', name: 'Sucursal principal', active: true, createdAt: now });

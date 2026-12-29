@@ -45,9 +45,10 @@ export interface Tenant {
   status: 'active' | 'trial' | 'suspended' | 'cancelled' | 'archived'
   branding: { logoUrl?: string; primary: string; accent: string }
   businessIdentity?: BusinessIdentity
-  configuration: BusinessTemplate['defaults']
+  configuration: BusinessTemplate['defaults'] & { retailCustomization?: { heading?: string; cashierNotice?: string; ticketMessage?: string } }
   entitlements: Partial<Record<Capability, boolean>>
   /** Immutable capability snapshot written by Billing Core when enforcement is active. */
+  retailBilling?: { phase: 'trial' | 'paid' | 'expired'; environment: 'sandbox' | 'production' }
   billingEnforcement?: boolean
   commercialCapabilities?: {
     version: 1

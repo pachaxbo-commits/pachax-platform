@@ -13,7 +13,7 @@ import { usePublicRouter } from '../routing/usePublicRouter'
 import '../publicExperience.css'
 import type { BusinessType } from '../../core/platform'
 import { getPublicTemplate, PUBLIC_TEMPLATES, isTemplateProvisioningAvailable, PUBLIC_TENANT_SELF_SERVICE_CREATION_ENABLED } from '../../core/publicTemplates'
-import { createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from 'firebase/auth'
+import { sendEmailVerification, createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile } from 'firebase/auth'
 import { getFirebaseContext } from '../../lib/firebase'
 import { gateway } from '../../services/gateway'
 import { DISTRIBUTION_PROFILES } from '../../modules/distribution/domain/catalog'
@@ -30,7 +30,8 @@ const REGISTER_PRESENTATION = {
   nightclub: { icon: Music2, badgeColor: 'text-purple-700 bg-purple-50 border-purple-200' },
 } as const
 
-const REGISTER_TEMPLATES = PUBLIC_TEMPLATES.map(template => ({
+const trial = import.meta.env.VITE_RETAIL_TRIAL_ENABLED === 'true'
+const REGISTER_TEMPLATES = PUBLIC_TEMPLATES.filter(t => !trial || t.id === 'retail').map(template => ({
   id: template.businessType,
   name: template.title,
   desc: template.shortDescription,
@@ -45,6 +46,8 @@ export function PublicRegisterView() {
   const [currentStep, setCurrentStep] = useState<number>(1)
 
   // Datos del formulario
+  const [agreement, setAgreement] = useState(false)
+  const [sentTo, setSentTo] = useState('')
   const [fullName, setFullName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -52,6 +55,7 @@ export function PublicRegisterView() {
 
   // Plantilla preseleccionada desde query param
   const [selectedTemplate, setSelectedTemplate] = useState<BusinessType | ''>(() => {
+    if (trial) return 'gelateria_weight_cafe'
     if (!templateParam) return 'route_distribution'
     const match = PUBLIC_TEMPLATES.find(template => template.id === templateParam || template.businessType === templateParam)
     if (match && isTemplateProvisioningAvailable(match.businessType)) return match.businessType
@@ -67,8 +71,8 @@ export function PublicRegisterView() {
   const [requestId] = useState(() => `req_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`)
 
   const handleCompleteRegistration = async () => {
-    if (submitting) return
-    if (!PUBLIC_TENANT_SELF_SERVICE_CREATION_ENABLED) {
+    if (submitting || (trial && !agreement)) return
+    if (!trial && !PUBLIC_TENANT_SELF_SERVICE_CREATION_ENABLED) {
       setRegisterError('La creación autónoma de empresas está pausada. Contacta a PACHAX para coordinar una implementación asistida.')
       return
     }
@@ -112,10 +116,23 @@ export function PublicRegisterView() {
         }
       }
 
-      // 2. Invocar completeOnboarding vía tenantGateway (idempotente)
+      if (trial) {
+        await user.reload()
+        if (!user.emailVerified) {
+          if (sentTo !== normalizedEmail) {
+            await sendEmailVerification(user)
+            setSentTo(normalizedEmail)
+          }
+          setRegisterError('Revisa tu correo, abre el enlace de verificación y vuelve aquí para activar tu prueba.')
+          setSubmitting(false)
+          return
+        }
+        await user.getIdToken(true)
+      }
       try {
         await gateway('tenantGateway', {
-          action: 'completeOnboarding',
+          action: trial ? 'startRetailTrial' : 'completeOnboarding',
+          ...(trial ? { agreement: '2026-12-29.v1' } : {}),
           requestId,
           companyName: companyName.trim(),
           businessType: selectedTemplate,
@@ -169,7 +186,7 @@ export function PublicRegisterView() {
     }
   }
 
-  if (!PUBLIC_TENANT_SELF_SERVICE_CREATION_ENABLED) {
+  if (!trial && !PUBLIC_TENANT_SELF_SERVICE_CREATION_ENABLED) {
     return (
       <main className="min-h-screen bg-slate-50 px-5 py-16 font-sans text-slate-900">
         <section className="mx-auto max-w-xl rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm sm:p-10">
@@ -599,6 +616,13 @@ export function PublicRegisterView() {
               </div>
 
               <div className="pt-2 space-y-3">
+                {trial && <label className="block text-sm leading-6 text-slate-700">
+                  <input type="checkbox" checked={agreement} onChange={event => setAgreement(event.target.checked)} /> Acepto los{' '}
+                  <a className="underline" href="/terminos.html" target="_blank" rel="noreferrer">términos</a> y he leído las políticas de{' '}
+                  <a className="underline" href="/privacidad.html" target="_blank" rel="noreferrer">privacidad</a> y{' '}
+                  <a className="underline" href="/reembolsos.html" target="_blank" rel="noreferrer">reembolsos</a>.
+                  Tendré 14 días de prueba sin tarjeta ni cobro automático.
+                </label>}
                 {registerError && (
                   <div className="p-3 bg-rose-50 border border-rose-200 text-rose-800 text-xs rounded-xl font-medium" role="alert">
                     {registerError}
@@ -607,7 +631,7 @@ export function PublicRegisterView() {
                 <button
                   type="button"
                   onClick={handleCompleteRegistration}
-                  disabled={submitting}
+                  disabled={submitting || (trial && !agreement)}
                   className={`w-full py-3.5 text-sm font-bold text-white rounded-xl transition shadow-xs flex items-center justify-center gap-2 ${
                     submitting ? 'bg-slate-400 cursor-not-allowed opacity-90' : 'bg-slate-900 hover:bg-slate-800 cursor-pointer'
                   }`}
@@ -615,7 +639,7 @@ export function PublicRegisterView() {
                   <span>
                     {submitting
                       ? (onboardingRetryNeeded ? 'Activando tu empresa...' : 'Creando tu empresa...')
-                      : (onboardingRetryNeeded ? 'Reintentar activación' : 'Crear mi empresa')}
+                      : (sentTo ? 'Ya verifiqué mi correo · Activar prueba' : onboardingRetryNeeded ? 'Reintentar activación' : 'Crear mi empresa')}
                   </span>
                 </button>
 
