@@ -29,3 +29,12 @@ En Configuración del comercio, cambiar el logo de empresa, editar el encabezado
 Los borradores iniciales de Comercio y Restaurante Rápido quedan en Bs 220, 390 y 690 al mes. Los dos niveles superiores quedan propuestos. La anualidad equivale a doce mensualidades. El mínimo de Bs 220 se aplica a la publicación de planes rápidos de pago en BOB. Los planes existentes en Firestore requieren revisión desde Administración antes de publicar. Los contratos anteriores y las tarifas de otras plantillas no se migran.
 
 Siguiente etapa: probar el logo en papel térmico, comparar el resultado con la muestra y completar calibración de etiquetas. Conservar los límites de 60, 120 y 200 productos de Comercio. Después, completar variantes y descuentos, validar aislamiento y probar Polar en sandbox.
+
+## Tercera fase · catálogo, caja y etiquetas
+
+- En Productos, cada variante conserva un registro independiente con talla, color, SKU y existencias. Los SKU vacíos del formulario reciben diez dígitos. La unicidad se comprueba dentro de la sucursal. Cada registro activo consume un cupo.
+- Un combinado reúne hasta 12 componentes simples de la misma sucursal. Las cantidades son unidades o gramos. El inventario físico se ajusta en los componentes. Si se archiva uno, el combinado queda sin disponibilidad hasta editarlo o reactivar el componente.
+- El propietario establece el descuento máximo en Usuarios por persona y sucursal. El valor inicial para empleados es cero. En Caja se puede descontar por importe, porcentaje o precio final. El registro QR requiere confirmación manual. No verifica movimientos bancarios.
+- El propietario puede seleccionar productos, una categoría o todo el catálogo para fijar precios o ajustar por monto o porcentaje. Solo puede deshacer el último lote si los precios siguen vigentes. Los tickets previos mantienen sus importes.
+- El formato de etiqueta se guarda con cada producto. Los desplazamientos horizontal y vertical quedan en el navegador por empresa, sucursal, usuario y formato. La impresión de etiquetas usa el diálogo del navegador.
+- Validación local con transacciones simuladas y Chromium a 390 px con datos ficticios. Pendiente la prueba completa en Firebase, la impresión en hardware y la comparación visual final. No se habilitó producción.

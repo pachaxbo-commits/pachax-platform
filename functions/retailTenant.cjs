@@ -1,3 +1,4 @@
+const catalog = require('./retailCatalog.cjs')
 const { HttpsError } = require('firebase-functions/v2/https')
 const { FieldPath } = require('firebase-admin/firestore')
 const { createHash } = require('node:crypto')
@@ -22,15 +23,15 @@ const fingerprint = value => createHash('sha256').update(JSON.stringify(canonica
 async function retailActor(db, request, permissions, branchId) {
   const uid = authenticated(request), tenantId = id(request.data?.tenantId)
   const root = db.doc(`tenants/${tenantId}`)
-  const [tenantSnap, memberSnap, platformSnap] = await Promise.all([
-    root.get(), root.collection('members').doc(uid).get(), db.doc(`platformOperators/${uid}`).get(),
+  const [tenantSnap, memberSnap, platformSnap, branchSnap] = await Promise.all([
+    root.get(), root.collection('members').doc(uid).get(), db.doc(`platformOperators/${uid}`).get(), root.collection('branches').doc(branchId).get(),
   ])
   const tenant = tenantSnap.data(), member = memberSnap.data()
   if (platformSnap.data()?.active === true) throw new HttpsError('permission-denied', 'Utiliza una sesión de soporte auditada.')
   if (!tenant || tenant.businessType !== 'gelateria_weight_cafe' || !member || !permissions.some(permission => hasPermission(tenant, member, permission))) {
     throw new HttpsError('permission-denied', 'No tienes permiso para operar Comercio en esta empresa.')
   }
-  if (member.status !== 'active' || member.tenantId !== tenantId || !member.branchIds?.includes(branchId)) {
+  if (tenant.tenantId !== tenantId || branchSnap.data()?.active !== true || branchSnap.data()?.tenantId !== tenantId || member.status !== 'active' || member.tenantId !== tenantId || !member.branchIds?.includes(branchId)) {
     throw new HttpsError('permission-denied', 'Membresía o sucursal no autorizada.')
   }
   return { uid, tenantId, root, tenant, member, branchId }
@@ -48,8 +49,13 @@ function normalizeProduct(raw, tenantId, branchId, actorUid, now, productId) {
   if (!validMinor(raw.priceMinor) || raw.priceMinor <= 0) throw new HttpsError('invalid-argument', 'Precio inválido.')
   const sku = text(raw.sku, 'SKU', 48, true)
   const category = text(raw.category, 'Categoría', 60)
+  const baseName = text(raw.name, 'Nombre de producto', 100)
+  const size = text(raw.size, 'Talla', 18, true), color = text(raw.color, 'Color', 30, true)
+  const components = catalog.components(raw.components)
   return {
-    id: productId, tenantId, branchId, name: text(raw.name, 'Nombre de producto', 100),
+    labelProfile: [0,1,2].includes(raw.labelProfile) ? raw.labelProfile : 0,
+    id: productId, tenantId, branchId, baseName, size, color, components,
+    name: [baseName, size, color].filter(Boolean).join(' · '),
     category, sku, soldBy, priceMinor: raw.priceMinor, stockBase: 0,
     stockUnit: soldBy === 'weight' ? 'g' : 'unit', minStock: 0,
     active: true, createdAt: now, updatedAt: now, createdBy: actorUid,
@@ -76,11 +82,13 @@ async function load(db, request) {
     if (snap.exists && snap.data().status === 'open' && snap.data().tenantId === tenantId && snap.data().branchId === branchId) shift = { id: snap.id, ...snap.data() }
   } else if (shiftId) shift = { id: shiftId, status: 'open' }
   return {
-    products: productsSnap.docs.map(doc => doc.data()).filter(product => product.active !== false),
-    archivedProducts: archivedProductsSnap.docs.slice(0, 200).map(doc => doc.data()),
+    discountLimitBps: catalog.discountLimit(actor.member, branchId),
+    lastPriceBatch: actor.member.roleId === 'owner' ? stateSnap.data()?.lastPriceBatch || null : null,
+    products: productsSnap.docs.map(doc => doc.data()).filter(product => product.active !== false && product.tenantId === tenantId),
+    archivedProducts: archivedProductsSnap.docs.slice(0, 200).map(doc => doc.data()).filter(p => p.tenantId === tenantId),
     archivedProductsComplete: archivedProductsSnap.size <= 200,
     activeShift: shift,
-    recentSales: salesSnap ? salesSnap.docs.map(doc => doc.data()) : [],
+    recentSales: salesSnap ? salesSnap.docs.map(doc => doc.data()).filter(sale => sale.tenantId === tenantId) : [],
     historyLimit: 50,
     historyComplete: false,
   }
@@ -112,11 +120,12 @@ async function loadReportPage(db, request) {
   return {
     rows: docs.map(doc => {
       const sale = doc.data()
+      if (sale.tenantId !== actor.tenantId || sale.branchId !== branchId) throw new HttpsError('permission-denied', 'No se pudo verificar el origen de la venta.')
       return {
-        id: doc.id, totalMinor: sale.totalMinor, cashMinor: sale.cashMinor,
+        id: doc.id, subtotalMinor: sale.subtotalMinor ?? sale.totalMinor, discountMinor: sale.discountMinor || 0, totalMinor: sale.totalMinor, cashMinor: sale.cashMinor,
         qrMinor: sale.qrMinor, changeMinor: sale.changeMinor, method: sale.method,
         createdAt: sale.createdAt, lines: reportMode === 'detailed' ? (sale.lines || []).map(line => ({
-          name: line.name, quantity: line.quantity, unit: line.unit, lineTotalMinor: line.lineTotalMinor,
+          productId: line.productId || null, sku: line.sku || null, name: line.name, quantity: line.quantity, unit: line.unit, lineTotalMinor: line.netMinor ?? line.lineTotalMinor,
         })) : [],
       }
     }),
@@ -132,6 +141,9 @@ async function mutate(db, request) {
   const branchId = id(request.data?.branchId || 'main')
   const payload = request.data?.payload || {}
   const requirements = {
+    setDiscountLimit: ['users.manage'],
+    changePrices: ['products.manage'],
+    undoPrices: ['products.manage'],
     saveProduct: ['products.manage'],
     archiveProduct: ['products.manage'],
     restoreProduct: ['products.manage'],
@@ -154,6 +166,9 @@ async function mutate(db, request) {
       tx.get(opRef), tx.get(root), tx.get(root.collection('members').doc(uid)),
     ])
     const tenant = tenantSnap.data(), member = memberSnap.data()
+    const branch = (await tx.get(root.collection('branches').doc(branchId))).data()
+    if ((await tx.get(db.doc('platformOperators/' + uid))).data()?.active) throw new HttpsError('permission-denied', 'Utiliza una sesión de soporte auditada.')
+    if (tenant?.tenantId !== tenantId || branch?.active !== true || branch.tenantId !== tenantId) throw new HttpsError('permission-denied', 'Sucursal inactiva o inválida.')
     requireCurrentPermission(tenant, member, permission[0], branchId)
     if (opSnap.exists) {
       const prior = opSnap.data()
@@ -162,22 +177,34 @@ async function mutate(db, request) {
     }
 
     const stateRef = root.collection('retailOperationalState').doc(branchId)
-    const result = await applyMutation({ tx, root, tenant, tenantId, uid, branchId, operationId, commandType, payload, now, stateRef, permission: permission[0] })
+    const result = await applyMutation({ tx, root, tenant, member, tenantId, uid, branchId, operationId, commandType, payload, now, stateRef, permission: permission[0] })
     tx.create(opRef, { operationId, tenantId, branchId, actorUid: uid, commandType, requestHash: hash, result, createdAt: now })
     tx.create(root.collection('auditLogs').doc(), {
       tenantId, branchId, actorUid: uid, actorType: 'tenant', action: `retail.${commandType}`,
       resource: 'retail', resourceId: result.productId || result.saleId || result.shiftId || result.movementId || operationId,
-      after: { status: result.status || 'confirmed', ...(result.archived ? { archived: true } : {}), ...(result.reason ? { reason: result.reason } : {}) }, createdAt: now,
+      after: { ...(result.memberId ? { memberId: result.memberId, limitBps: result.limitBps } : {}), status: result.status || 'confirmed', ...(result.archived ? { archived: true } : {}), ...(result.reason ? { reason: result.reason } : {}) }, createdAt: now,
     })
     return result
   })
 }
 
-async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operationId, commandType, payload, now, stateRef }) {
+async function applyMutation({ tx, root, tenant, member, tenantId, uid, branchId, operationId, commandType, payload, now, stateRef }) {
   const stateSnap = await tx.get(stateRef)
   const state = stateSnap.data() || {}
   const activeShiftId = state.activeShiftId || null
   const shiftRef = activeShiftId ? root.collection('retailShifts').doc(id(activeShiftId)) : null
+
+  if (['changePrices', 'undoPrices', 'setDiscountLimit'].includes(commandType)) {
+    if (member.roleId !== 'owner') throw new HttpsError('permission-denied', 'Solo el propietario puede realizar esta operación.')
+    if (commandType !== 'setDiscountLimit') return catalog.changePrices({ tx, root, tenantId, branchId, operationId, commandType, uid, now, payload })
+    const ref = root.collection('members').doc(id(payload.memberId))
+    const target = (await tx.get(ref)).data()
+    const limit = payload.limitBps
+    if (target?.tenantId !== tenantId || !target.branchIds?.includes(branchId) || target.roleId === 'owner'
+      || !Number.isInteger(limit) || limit < 0 || limit > 10000) throw new HttpsError('invalid-argument', 'Revisa la sucursal, el vendedor y su límite.')
+    tx.update(ref, new FieldPath('retailDiscountLimits', branchId), limit)
+    return { status: 'updated', memberId: ref.id, limitBps: limit }
+  }
 
   if (commandType === 'saveProduct') {
     const productId = payload.productId ? id(payload.productId) : `retail_${operationId}`
@@ -186,10 +213,15 @@ async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operat
     if (existing.exists && (existing.data().tenantId !== tenantId || existing.data().branchId !== branchId)) throw new HttpsError('permission-denied', 'Producto no autorizado en esta sucursal.')
     const product = normalizeProduct(payload, tenantId, branchId, uid, now, productId)
     if (existing.exists) {
+      if (existing.data().soldBy !== product.soldBy || Boolean(existing.data().components?.length) !== Boolean(product.components.length)) {
+        throw new HttpsError('failed-precondition', 'Para cambiar la modalidad registra un producto nuevo.')
+      }
+      if (existing.data().active === false) throw new HttpsError('failed-precondition', 'Reactiva el producto antes de editarlo.')
       product.stockBase = existing.data().stockBase
       product.createdAt = existing.data().createdAt
       product.createdBy = existing.data().createdBy
     }
+    await catalog.validateProduct(tx, root, product)
     const wasActive = existing.exists && existing.data().active !== false
     await adjustProductUsage(tx, root, tenant, Number(product.active !== false) - Number(wasActive))
     tx.set(ref, product)
@@ -219,6 +251,7 @@ async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operat
       throw new HttpsError('not-found', 'Producto no encontrado en esta sucursal.')
     }
     if (productSnap.data().active !== false) return { productId, status: 'already_active', restored: false }
+    await catalog.validateProduct(tx, root, productSnap.data())
     await adjustProductUsage(tx, root, tenant, 1)
     tx.update(ref, { active: true, archivedAt: null, archivedBy: null, archiveReason: null, updatedAt: now })
     return { productId, status: 'restored', restored: true }
@@ -229,6 +262,7 @@ async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operat
     if (!Number.isSafeInteger(delta) || delta === 0 || Math.abs(delta) > 1_000_000_000) throw new HttpsError('invalid-argument', 'El ajuste debe ser un entero distinto de cero; gramos o unidades según el producto.')
     const ref = root.collection('retailProducts').doc(productId), productSnap = await tx.get(ref)
     if (!productSnap.exists || productSnap.data().tenantId !== tenantId || productSnap.data().branchId !== branchId) throw new HttpsError('not-found', 'Producto no encontrado en esta sucursal.')
+    if (productSnap.data().components?.length) throw new HttpsError('failed-precondition', 'Ajusta las existencias de los componentes.')
     const product = productSnap.data(), next = product.stockBase + delta
     if (!Number.isSafeInteger(product.stockBase) || next < 0) throw new HttpsError('failed-precondition', 'El ajuste dejaría existencias negativas o inconsistentes.')
     tx.update(ref, { stockBase: next, updatedAt: now })
@@ -250,7 +284,7 @@ async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operat
   if (commandType === 'recordSale') {
     if (!activeShiftId || !shiftRef) throw new HttpsError('failed-precondition', 'Abre una caja antes de vender.')
     const shiftSnap = await tx.get(shiftRef)
-    if (!shiftSnap.exists || shiftSnap.data().status !== 'open') throw new HttpsError('failed-precondition', 'La caja no está abierta.')
+    if (!shiftSnap.exists || shiftSnap.data().tenantId !== tenantId || shiftSnap.data().branchId !== branchId || shiftSnap.data().status !== 'open') throw new HttpsError('failed-precondition', 'La caja no está abierta.')
     const rawItems = Array.isArray(payload.items) ? payload.items : []
     if (!rawItems.length || rawItems.length > 40) throw new HttpsError('invalid-argument', 'La venta debe tener entre 1 y 40 productos.')
     const uniqueIds = [...new Set(rawItems.map(item => id(item?.productId)))]
@@ -264,15 +298,21 @@ async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operat
       const quantity = item.quantity
       const validQuantity = product.soldBy === 'weight' ? Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 1_000_000 : Number.isSafeInteger(quantity) && quantity > 0 && quantity <= 10_000
       if (!validQuantity) throw new HttpsError('invalid-argument', product.soldBy === 'weight' ? 'El peso debe indicarse en gramos enteros.' : 'La cantidad debe ser un número entero positivo.')
-      const base = product.soldBy === 'weight' ? quantity : quantity
+      if (item.expectedPriceMinor !== undefined && item.expectedPriceMinor !== product.priceMinor) throw new HttpsError('failed-precondition', 'Cambió un precio. Actualiza y revisa la venta.')
+      const base = quantity
       quantities.set(productId, (quantities.get(productId) || 0) + base)
       const lineTotalMinor = product.soldBy === 'weight' ? roundMinor(product.priceMinor * quantity / 1000) : product.priceMinor * quantity
       if (!validMinor(lineTotalMinor)) throw new HttpsError('invalid-argument', 'Importe de línea inválido.')
       totalMinor += lineTotalMinor
-      lines.push({ productId, name: product.name, soldBy: product.soldBy, quantity, unit: product.stockUnit, priceMinor: product.priceMinor, lineTotalMinor })
+      lines.push({ productId, components: product.components || [], sku: product.sku || '', name: product.name, soldBy: product.soldBy, quantity, unit: product.stockUnit, priceMinor: product.priceMinor, lineTotalMinor })
     }
     if (!validMinor(totalMinor) || totalMinor <= 0) throw new HttpsError('invalid-argument', 'Total de venta inválido.')
-    for (const [productId, quantity] of quantities) {
+    const subtotalMinor = totalMinor
+    const discountMinor = catalog.calculateDiscount(subtotalMinor, payload.discount, catalog.discountLimit(member, branchId))
+    catalog.apportion(lines, subtotalMinor, discountMinor)
+    totalMinor -= discountMinor
+    const debits = await catalog.expandStock(tx, root, products, quantities, tenantId, branchId)
+    for (const [productId, quantity] of debits) {
       const product = products.get(productId), nextStock = product.stockBase - quantity
       if (!Number.isSafeInteger(product.stockBase) || nextStock < 0) throw new HttpsError('failed-precondition', `Existencias insuficientes para ${product.name}.`)
       tx.update(root.collection('retailProducts').doc(productId), { stockBase: nextStock, updatedAt: now })
@@ -284,21 +324,22 @@ async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operat
     const cashMinor = method === 'cash' ? totalMinor : method === 'mixed' ? payload.cashMinor : 0
     const qrMinor = method === 'qr' ? totalMinor : method === 'mixed' ? payload.qrMinor : 0
     if (!validMinor(cashMinor) || !validMinor(qrMinor) || cashMinor + qrMinor !== totalMinor) throw new HttpsError('invalid-argument', 'El desglose del pago no coincide con la venta.')
-    const cashReceivedMinor = payload.cashReceivedMinor ?? cashMinor
+    if (method === 'mixed' && (!cashMinor || !qrMinor)) throw new HttpsError('invalid-argument', 'Un pago mixto requiere ambos importes.')
+    const cashReceivedMinor = method === 'qr' ? 0 : payload.cashReceivedMinor ?? cashMinor
     if (!validMinor(cashReceivedMinor) || cashReceivedMinor < cashMinor) throw new HttpsError('invalid-argument', 'El efectivo recibido no cubre la parte pagada en efectivo.')
     const changeMinor = cashReceivedMinor - cashMinor
     const saleId = `retail_sale_${operationId}`
-    const sale = { id: saleId, tenantId, branchId, shiftId: activeShiftId, lines, totalMinor, method, cashMinor, qrMinor, cashReceivedMinor, changeMinor, createdBy: uid, createdAt: now }
+    const sale = { id: saleId, tenantId, branchId, shiftId: activeShiftId, lines, subtotalMinor, discountMinor, totalMinor, method, cashMinor, qrMinor, cashReceivedMinor, changeMinor, createdBy: uid, createdAt: now }
     tx.create(root.collection('retailSales').doc(saleId), sale)
     const shift = shiftSnap.data()
     tx.update(shiftRef, { cashSalesMinor: shift.cashSalesMinor + cashMinor, salesCount: shift.salesCount + 1, updatedAt: now })
-    return { saleId, totalMinor, changeMinor, status: 'paid' }
+    return { saleId, subtotalMinor, discountMinor, totalMinor, changeMinor, status: 'paid' }
   }
 
   if (commandType === 'recordCashMovement') {
     if (!activeShiftId || !shiftRef) throw new HttpsError('failed-precondition', 'Abre una caja antes de registrar movimientos.')
     const shiftSnap = await tx.get(shiftRef)
-    if (!shiftSnap.exists || shiftSnap.data().status !== 'open') throw new HttpsError('failed-precondition', 'La caja no está abierta.')
+    if (!shiftSnap.exists || shiftSnap.data().tenantId !== tenantId || shiftSnap.data().branchId !== branchId || shiftSnap.data().status !== 'open') throw new HttpsError('failed-precondition', 'La caja no está abierta.')
     if (!['income', 'expense'].includes(payload.type) || !validMinor(payload.amountMinor) || payload.amountMinor <= 0) throw new HttpsError('invalid-argument', 'Movimiento o importe inválido.')
     const shift = shiftSnap.data(), movementId = `cash_${operationId}`
     const nextOut = shift.cashOutMinor + (payload.type === 'expense' ? payload.amountMinor : 0)
@@ -313,7 +354,7 @@ async function applyMutation({ tx, root, tenant, tenantId, uid, branchId, operat
     if (!activeShiftId || !shiftRef) throw new HttpsError('failed-precondition', 'No hay una caja abierta.')
     if (!validMinor(payload.countedCashMinor)) throw new HttpsError('invalid-argument', 'El efectivo contado no es válido.')
     const shiftSnap = await tx.get(shiftRef)
-    if (!shiftSnap.exists || shiftSnap.data().status !== 'open') throw new HttpsError('failed-precondition', 'El turno ya está cerrado.')
+    if (!shiftSnap.exists || shiftSnap.data().tenantId !== tenantId || shiftSnap.data().branchId !== branchId || shiftSnap.data().status !== 'open') throw new HttpsError('failed-precondition', 'El turno ya está cerrado.')
     const shift = shiftSnap.data(), expectedCashMinor = shift.openingFloatMinor + shift.cashSalesMinor + shift.cashInMinor - shift.cashOutMinor
     if (expectedCashMinor < 0) throw new HttpsError('failed-precondition', 'El historial de caja tiene un efectivo esperado negativo; requiere revisión.')
     const differenceMinor = payload.countedCashMinor - expectedCashMinor

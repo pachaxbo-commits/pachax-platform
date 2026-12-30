@@ -3,6 +3,11 @@ import { getFirebaseContext } from '../../../lib/firebase'
 import { gateway } from '../../../services/gateway'
 
 export interface RetailTenantProduct {
+  baseName?: string
+  size?: string
+  color?: string
+  labelProfile?: number
+  components?: { productId: string; quantity: number }[]
   id: string
   name: string
   category: string
@@ -30,6 +35,7 @@ export interface RetailTenantShift {
 }
 
 export interface RetailTenantSale {
+  discountMinor?: number
   id: string
   totalMinor: number
   cashMinor: number
@@ -37,10 +43,12 @@ export interface RetailTenantSale {
   changeMinor: number
   method: 'cash' | 'qr' | 'mixed'
   createdAt: string
-  lines: Array<{ name: string; quantity: number; unit: string; lineTotalMinor: number }>
+  lines: Array<{ productId?: string; sku?: string; name: string; quantity: number; unit: string; lineTotalMinor: number }>
 }
 
 export interface RetailTenantState {
+  lastPriceBatch?: string | null
+  discountLimitBps?: number
   products: RetailTenantProduct[]
   archivedProducts: RetailTenantProduct[]
   archivedProductsComplete: boolean
@@ -60,6 +68,8 @@ export interface RetailReportPage {
 export type RetailCommandResult = Record<string, unknown>
 
 export interface RetailTenantMember {
+  branchIds?: string[]
+  retailDiscountLimits?: Record<string, number>
   id: string
   displayName: string
   email: string
@@ -130,7 +140,7 @@ export function authorizeReportAction(tenantId: string, branchId: string, featur
 export async function runRetailCommand<T extends RetailCommandResult>(
   tenantId: string,
   branchId: string,
-  commandType: 'saveProduct' | 'archiveProduct' | 'restoreProduct' | 'adjustStock' | 'openShift' | 'recordSale' | 'recordCashMovement' | 'closeShift',
+  commandType: 'setDiscountLimit' | 'changePrices' | 'undoPrices' | 'saveProduct' | 'archiveProduct' | 'restoreProduct' | 'adjustStock' | 'openShift' | 'recordSale' | 'recordCashMovement' | 'closeShift',
   operationId: string,
   payload: Record<string, unknown>,
 ): Promise<T> {

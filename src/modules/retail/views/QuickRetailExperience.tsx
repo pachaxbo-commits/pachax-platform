@@ -1,3 +1,4 @@
+import { DiscountLimit, PriceBatch, ProductEditor } from './CatalogTools'
 import { RetailLabels } from './RetailLabels'
 import { OFFICIAL_WHATSAPP } from '../../../public/config/pricingConfig'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -25,6 +26,7 @@ import { getActiveTenant } from '../../../store/activeTenant'
 type Section = 'pos' | 'products' | 'inventory' | 'cash' | 'reports' | 'users' | 'settings'
 type CartLine = { productId: string; quantity: number }
 type RetailReceiptDraft = {
+  discountMinor: number
   cashMinor: number
   qrMinor: number
   cashReceivedMinor: number
@@ -97,7 +99,14 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   const [receiptDraft, setReceiptDraft] = useState<RetailReceiptDraft | null>(null)
   const [lastReceipt, setLastReceipt] = useState<RetailReceipt | null>(null)
   const [receiptOpen, setReceiptOpen] = useState(false)
-  const [productForm, setProductForm] = useState({ name: '', category: '', sku: '', soldBy: 'unit' as 'unit' | 'weight', price: '' })
+  const [editor, setEditor] = useState({ id: '', variant: false, version: 0 })
+  const [discountMode, setDiscountMode] = useState('percent')
+  const [discountText, setDiscountText] = useState('')
+  const [category, setCategory] = useState('')
+  const editProduct = (id = '', variant = false) => {
+    setEditor(prev => ({ id, variant, version: prev.version + 1 }))
+    if (id) document.getElementById('product-editor')?.scrollIntoView({ behavior: 'smooth' })
+  }
   const [stockForm, setStockForm] = useState({ productId: '', quantity: '', direction: 'in' as 'in' | 'out', reason: '' })
   const [openingFloat, setOpeningFloat] = useState('')
   const [movement, setMovement] = useState({ type: 'expense' as 'income' | 'expense', amount: '', reason: '' })
@@ -140,8 +149,8 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
       unitPrice: item.quantity ? item.totalMinor / 100 / item.quantity : 0,
       lineTotal: item.totalMinor / 100,
     })),
-    subtotal: lastReceipt.totalMinor / 100,
-    discountTotal: 0,
+    subtotal: (lastReceipt.totalMinor + lastReceipt.discountMinor) / 100,
+    discountTotal: lastReceipt.discountMinor / 100,
     total: lastReceipt.totalMinor / 100,
     paymentMethod: lastReceipt.method === 'qr' ? 'QR (registro manual)' : lastReceipt.method === 'mixed' ? 'Mixto' : 'Efectivo',
     documentStatus: 'payment_confirmed',
@@ -191,23 +200,25 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   }
 
   const reportSheets = useMemo<ReportSheet[]>(() => {
-    const productTotals = new Map<string, { quantity: number; totalMinor: number }>()
+    const productTotals = new Map<string, { name: string; sku: string; unit: string; quantity: number; totalMinor: number }>()
     for (const sale of reportSales) for (const line of sale.lines) {
-      const current = productTotals.get(line.name) || { quantity: 0, totalMinor: 0 }
-      productTotals.set(line.name, { quantity: current.quantity + line.quantity, totalMinor: current.totalMinor + line.lineTotalMinor })
+      const key = JSON.stringify([line.productId || line.name, line.unit])
+      const current = productTotals.get(key) || { quantity: 0, totalMinor: 0 }
+      productTotals.set(key, { name: line.name, sku: line.sku || '', unit: line.unit === 'unit' ? 'ud' : line.unit, quantity: current.quantity + line.quantity, totalMinor: current.totalMinor + line.lineTotalMinor })
     }
     const sheets: ReportSheet[] = [
       { name: 'Resumen', headers: ['Concepto', 'Valor'], rows: [
         ['Ventas cobradas (Bs)', reportSales.reduce((total, sale) => total + sale.totalMinor, 0) / 100],
         ['Ventas en efectivo (Bs)', reportSales.reduce((total, sale) => total + sale.cashMinor, 0) / 100],
         ['Ventas QR (Bs)', reportSales.reduce((total, sale) => total + sale.qrMinor, 0) / 100],
+        ['Descuentos (Bs)', reportSales.reduce((total, sale) => total + (sale.discountMinor || 0), 0) / 100],
         ['Tickets', reportSales.length],
       ] },
-      { name: 'Ventas', headers: ['Fecha y hora', 'Venta', 'Método', 'Total (Bs)', 'Cambio (Bs)'], rows: reportSales.map(sale => [new Date(sale.createdAt).toLocaleString('es-BO', { timeZone }), sale.id, sale.method.toUpperCase(), sale.totalMinor / 100, sale.changeMinor / 100]) },
+      { name: 'Ventas', headers: ['Fecha y hora', 'Venta', 'Método', 'Descuento (Bs)', 'Total (Bs)', 'Cambio (Bs)'], rows: reportSales.map(sale => [new Date(sale.createdAt).toLocaleString('es-BO', { timeZone }), sale.id, sale.method.toUpperCase(), (sale.discountMinor || 0) / 100, sale.totalMinor / 100, sale.changeMinor / 100]) },
     ]
     if (canUseReportCapability(getActiveTenant()?.tenant, 'reports.detailed')) sheets.push({
-      name: 'Productos vendidos', headers: ['Producto', 'Cantidad', 'Unidad', 'Importe (Bs)'],
-      rows: [...productTotals].map(([name, totals]) => [name, totals.quantity, 'Según unidad del producto', totals.totalMinor / 100]),
+      name: 'Productos vendidos', headers: ['Producto', 'SKU', 'Cantidad', 'Unidad', 'Neto (Bs)'],
+      rows: [...productTotals.values()].map(totals => [totals.name, totals.sku, totals.quantity, totals.unit, totals.totalMinor / 100]),
     })
     return sheets
   }, [reportSales, timeZone])
@@ -280,6 +291,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
         setLastSale(sale)
         if (receiptDraft) setLastReceipt({ ...receiptDraft, ...sale, printedAt: new Date().toISOString() })
         setReceiptDraft(null)
+        setCart([]); setDiscountText(''); setCashMinorInput(''); setCashReceivedInput('')
       }
       setNotice('Operación confirmada; el mismo identificador evitó duplicados.')
       await refresh()
@@ -292,10 +304,36 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
     const totalMinor = product ? product.soldBy === 'weight' ? Math.round(product.priceMinor * line.quantity / 1000) : product.priceMinor * line.quantity : 0
     return { ...line, product, totalMinor }
   }).filter(line => line.product), [cart, state.products])
-  const cartTotal = saleCart.reduce((sum, line) => sum + line.totalMinor, 0)
-  const filteredProducts = state.products.filter(product => `${product.name} ${product.sku} ${product.category}`.toLowerCase().includes(search.toLowerCase()))
+  const subtotal = saleCart.reduce((sum, line) => sum + line.totalMinor, 0)
+  const limit = state.discountLimitBps || 0
+  const discountValue = discountText ? toMinor(discountText.replace(',', '.')) : 0
+  const discountMinor = !discountText ? 0 : discountMode === 'percent' ? Math.round(subtotal * (discountValue || 0) / 10000)
+    : discountMode === 'final' ? subtotal - (discountValue || 0) : (discountValue || 0)
+  const invalidDiscount = !!discountText && (!discountValue || discountMinor <= 0 || discountMinor >= subtotal
+    || discountMinor > Math.round(subtotal * limit / 10000) || (discountMode === 'percent' && discountValue > limit))
+  const cartTotal = invalidDiscount ? subtotal : subtotal - discountMinor
+  const available = (p: RetailTenantProduct) => p.components?.length
+    ? Math.min(...p.components.map(part => Math.floor((state.products.find(item => item.id === part.productId)?.stockBase || 0) / part.quantity)))
+    : p.stockBase
+  const filteredProducts = state.products.filter(product => (!category || product.category === category) && `${product.name} ${product.sku} ${product.category}`.toLowerCase().includes(search.toLowerCase()))
 
   const addToCart = (product: RetailTenantProduct, quantity: number) => {
+    if (saving || !state.activeShift) return
+    const used = cart.reduce((sum, item) => {
+      const parts = state.products.find(p => p.id === item.productId)?.components
+      for (const part of parts?.length ? parts : [{ productId: item.productId, quantity: 1 }]) {
+        sum.set(part.productId, (sum.get(part.productId) || 0) + item.quantity * part.quantity)
+      }
+      return sum
+    }, new Map<string, number>())
+    for (const part of product.components?.length ? product.components : [{ productId: product.id, quantity: 1 }]) {
+      const original = state.products.find(p => p.id === part.productId)
+      if (!original || (used.get(part.productId) || 0) + quantity * part.quantity > original.stockBase) {
+        setError('Stock insuficiente de ' + (original?.name || 'un componente') + '. Revisa el carrito.')
+        return
+      }
+    }
+    setError('')
     setCart(current => {
       const existing = current.find(item => item.productId === product.id)
       return existing
@@ -307,45 +345,42 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   const scan = () => {
     const code = search.trim()
     if (!code || saving) return
+    setCategory('')
     const matches = state.products.filter(product => product.sku === code)
     if (matches.length !== 1) return setError(matches.length ? 'SKU duplicado. Identifica el producto antes de vender.' : 'No se encontró ese SKU.')
     const product = matches[0]
     if (!state.activeShift) return setError('Abre la caja para vender.')
     if (product.soldBy === 'weight') return setError('Ingresa el peso del producto seleccionado.')
-    if ((cart.find(item => item.productId === product.id)?.quantity || 0) >= product.stockBase) return setError('Stock insuficiente.')
+    if ((cart.find(item => item.productId === product.id)?.quantity || 0) >= available(product)) return setError('Stock insuficiente.')
     setError('')
     addToCart(product, 1)
     setSearch('')
   }
 
   const submitSale = async () => {
-    if (!saleCart.length || !state.activeShift) return
+    if (!saleCart.length || !state.activeShift || invalidDiscount || saving) return
+    if (cart.length !== saleCart.length) return setError('Un producto dejó de estar disponible. Vacía el carrito antes de vender.')
     const cashMinor = method === 'cash' ? cartTotal : method === 'qr' ? 0 : toMinor(cashMinorInput)
     const qrMinor = method === 'qr' ? cartTotal : method === 'cash' ? 0 : (cashMinor === null ? null : cartTotal - cashMinor)
-    const cashReceivedMinor = toMinor(cashReceivedInput || (cashMinor === null ? '' : (cashMinor / 100).toFixed(2)))
+    const cashReceivedMinor = method === 'qr' ? 0 : toMinor(cashReceivedInput || (cashMinor === null ? '' : (cashMinor / 100).toFixed(2)))
     if (cashMinor === null || qrMinor === null || cashReceivedMinor === null) { setError('Revisa los importes del pago.'); return }
+    if (method === 'mixed' && (!cashMinor || qrMinor <= 0)) return setError('Indica una parte en efectivo menor al total.')
+    if (qrMinor > 0 && !window.confirm('¿Confirmas que llegaron ' + money(qrMinor) + ' por QR? Si no llegaron, cancela para mantener el carrito.')) return
     const currentReceiptDraft: RetailReceiptDraft = {
-      method, cashMinor, qrMinor, cashReceivedMinor,
+      method, cashMinor, qrMinor, cashReceivedMinor, discountMinor,
       items: saleCart.map(line => ({ name: line.product!.name, quantity: line.quantity, unit: line.product!.stockUnit, totalMinor: line.totalMinor })),
     }
     const result = await command('sale', 'recordSale', {
-      items: saleCart.map(line => ({ productId: line.productId, quantity: line.quantity })),
+      items: saleCart.map(line => ({ productId: line.productId, quantity: line.quantity, expectedPriceMinor: line.product!.priceMinor })),
       method, cashMinor, qrMinor, cashReceivedMinor,
+      ...(discountText ? { discount: { mode: discountMode, value: discountValue } } : {}),
     })
     if (result) {
       setLastReceipt({ ...currentReceiptDraft, saleId: String(result.saleId), totalMinor: Number(result.totalMinor), changeMinor: Number(result.changeMinor), printedAt: new Date().toISOString() })
       setReceiptOpen(true)
       setReceiptDraft(null)
-      setCart([]); setCashMinorInput(''); setCashReceivedInput('')
+      setCart([]); setDiscountText(''); setCashMinorInput(''); setCashReceivedInput('')
     } else setReceiptDraft(currentReceiptDraft)
-  }
-
-  const submitProduct = async (event: React.FormEvent) => {
-    event.preventDefault()
-    const priceMinor = toMinor(productForm.price)
-    if (priceMinor === null || priceMinor <= 0) { setError('Ingresa un precio válido mayor que cero.'); return }
-    const result = await command('product', 'saveProduct', { ...productForm, priceMinor })
-    if (result) setProductForm({ name: '', category: '', sku: '', soldBy: 'unit', price: '' })
   }
 
   const archiveRetailProduct = async (product: RetailTenantProduct) => {
@@ -420,7 +455,8 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
   return <main className="min-h-screen bg-slate-50 px-3 py-4 sm:px-6 sm:py-6">
     <div className="mx-auto max-w-7xl space-y-4">
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-4 shadow-xs sm:p-5">
-        <div><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{custom?.heading || 'Comercio / Venta rápida'}</p><h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">{effectiveIdentity?.tradeName || companyName}</h1><p className="mt-1 text-sm text-slate-600">{userName} · {role} · {branchName}</p></div>
+        {effectiveIdentity?.logoUrl && <img src={effectiveIdentity.logoUrl} alt="" className="h-12 w-12 rounded-xl border object-contain" />}
+        <div className="min-w-0 flex-1"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{custom?.heading || 'Comercio / Venta rápida'}</p><h1 className="mt-1 text-xl font-bold text-slate-900 sm:text-2xl">{effectiveIdentity?.tradeName || companyName}</h1><p className="mt-1 text-sm text-slate-600">{userName} · {role} · {branchName}</p></div>
         <button type="button" onClick={() => void refresh()} disabled={loading || saving} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold text-slate-700 disabled:opacity-50"><RefreshCw size={16} className={loading ? 'animate-spin' : ''} />Actualizar</button>
       </header>
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-900">{error}{retry && <button type="button" onClick={() => void retryLast()} disabled={saving} className="ml-2 font-bold underline">Reintentar operación</button>}</div>}
@@ -436,32 +472,50 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
               if (event.key === 'Enter' && !event.repeat && !event.nativeEvent.isComposing) { event.preventDefault(); scan() }
             }} placeholder="Buscar o escanear SKU" className="min-h-10 w-full rounded-lg border px-3 sm:w-64" /></div>
             {!state.activeShift && <p className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">Abre una caja antes de registrar ventas.</p>}
-            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{filteredProducts.map(product => <article key={product.id} className="rounded-xl border p-3"><div className="flex justify-between gap-2"><strong className="text-sm">{product.name}</strong><span className="text-xs text-slate-500">{product.sku || '—'}</span></div><p className="mt-1 text-xs text-slate-600">{product.category} · {product.soldBy === 'weight' ? 'por kg' : 'por unidad'}</p><p className="mt-2 font-bold">{money(product.priceMinor)}{product.soldBy === 'weight' ? ' / kg' : ''}</p><p className="text-xs text-slate-600">Stock: {product.stockBase} {product.stockUnit}</p>{product.soldBy === 'unit' ? <button type="button" disabled={!state.activeShift || saving} onClick={() => addToCart(product, 1)} className="mt-3 min-h-10 w-full rounded-lg bg-blue-700 px-3 text-sm font-bold text-white disabled:opacity-50">Agregar unidad</button> : <label className="mt-3 block text-xs text-slate-600">Peso a agregar (g)<input type="number" min="1" step="1" value={weightInputs[product.id] || ''} onChange={event => setWeightInputs(current => ({ ...current, [product.id]: event.target.value }))} aria-label={`Peso de ${product.name} en gramos`} className="mt-1 min-h-10 w-full rounded border px-2" /><button type="button" disabled={!state.activeShift || saving || !Number.isSafeInteger(Number(weightInputs[product.id])) || Number(weightInputs[product.id]) <= 0} onClick={() => { const grams = Number(weightInputs[product.id]); addToCart(product, grams); setWeightInputs(current => ({ ...current, [product.id]: '' })) }} className="mt-1 min-h-10 w-full rounded-lg border font-semibold disabled:opacity-50">Agregar peso</button></label>}</article>)}</div>
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {['', ...new Set(state.products.map(p => p.category))].map(c =>
+                <button key={c} type="button" className="whitespace-nowrap rounded-full bg-slate-100 px-4 py-2 text-sm font-semibold aria-pressed:bg-teal-800 aria-pressed:text-white"
+                  aria-pressed={category === c} onClick={() => setCategory(c)}>{c || 'Todo'}</button>)}
+            </div>
+            <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{filteredProducts.map(product => <article key={product.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><div className="flex flex-wrap justify-between gap-2"><strong className="text-sm">{product.name}</strong><span className="text-xs text-slate-500">{product.sku || '—'}</span></div><p className="mt-1 text-xs text-slate-600">{product.category} · {product.soldBy === 'weight' ? 'por kg' : 'por unidad'}</p><p className="mt-2 font-bold">{money(product.priceMinor)}{product.soldBy === 'weight' ? ' / kg' : ''}</p><p className="text-xs text-slate-600">{product.components?.length ? 'Disponibles: ' : 'Stock: '}{available(product)} {product.components?.length ? 'combos' : product.stockUnit === 'g' ? 'g' : 'ud'}</p>{product.soldBy === 'unit' ? <button type="button" disabled={!state.activeShift || saving} onClick={() => addToCart(product, 1)} className="mt-3 min-h-10 w-full rounded-lg bg-blue-700 px-3 text-sm font-bold text-white disabled:opacity-50">Agregar unidad</button> : <label className="mt-3 block text-xs text-slate-600">Peso a agregar (g)<input type="number" min="1" step="1" value={weightInputs[product.id] || ''} onChange={event => setWeightInputs(current => ({ ...current, [product.id]: event.target.value }))} aria-label={`Peso de ${product.name} en gramos`} className="mt-1 min-h-10 w-full rounded border px-2" /><button type="button" disabled={!state.activeShift || saving || !Number.isSafeInteger(Number(weightInputs[product.id])) || Number(weightInputs[product.id]) <= 0} onClick={() => { const grams = Number(weightInputs[product.id]); addToCart(product, grams); setWeightInputs(current => ({ ...current, [product.id]: '' })) }} className="mt-1 min-h-10 w-full rounded-lg border font-semibold disabled:opacity-50">Agregar peso</button></label>}</article>)}</div>
             {filteredProducts.length === 0 && <p className="rounded-xl border border-dashed p-8 text-center text-sm text-slate-600">No hay productos. Administración puede registrarlos en Productos.</p>}
           </div>
-          <div className="space-y-3 rounded-2xl border bg-white p-4 sm:p-5"><h2 className="text-lg font-bold">Carrito</h2>{saleCart.length ? <ul className="divide-y">{saleCart.map(line => <li key={line.productId} className="flex items-center justify-between gap-2 py-2 text-sm"><div><strong>{line.product?.name}</strong><p className="text-xs text-slate-600">{line.quantity} {line.product?.stockUnit} × {money(line.product?.priceMinor || 0)}{line.product?.soldBy === 'weight' ? ' / kg' : ''}</p></div><div className="text-right"><strong>{money(line.totalMinor)}</strong><button type="button" onClick={() => setCart(items => items.filter(item => item.productId !== line.productId))} className="block text-xs text-red-700 underline">Quitar</button></div></li>)}</ul> : <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Agrega productos para iniciar la venta.</p>}
+          <div className="space-y-3 self-start rounded-2xl border bg-white p-4 shadow-sm sm:p-5 lg:sticky lg:top-4">
+            <div className="flex items-center justify-between"><h2 className="text-lg font-bold">Carrito</h2>
+            {!!cart.length && <button type="button" disabled={saving} className="text-sm text-rose-700" onClick={() => { setCart([]); setDiscountText(''); setCashReceivedInput(''); setCashMinorInput('') }}>Vaciar</button>}</div>{saleCart.length ? <ul className="divide-y">{saleCart.map(line => <li key={line.productId} className="flex items-center justify-between gap-2 py-2 text-sm"><div><strong>{line.product?.name}</strong><p className="text-xs text-slate-600">{line.quantity} {line.product?.stockUnit} × {money(line.product?.priceMinor || 0)}{line.product?.soldBy === 'weight' ? ' / kg' : ''}</p></div><div className="text-right"><strong>{money(line.totalMinor)}</strong><button type="button" onClick={() => setCart(items => items.filter(item => item.productId !== line.productId))} className="block text-xs text-red-700 underline">Quitar</button></div></li>)}</ul> : <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">Agrega productos para iniciar la venta.</p>}
+            {limit > 0 && !!saleCart.length && <div className="rounded-xl bg-slate-50 p-3 text-sm">
+              <div className="flex justify-between"><span>Subtotal</span><strong>{money(subtotal)}</strong></div>
+              <label className="mt-2 block text-xs">Descuento · máximo {limit / 100} %
+                <span className="mt-1 flex gap-2"><select className="w-1/2 rounded-lg border bg-white p-2" value={discountMode}
+                  onChange={e => { setDiscountMode(e.target.value); setDiscountText('') }}>
+                  <option value="percent">Porcentaje</option><option value="amount">Monto en Bs</option><option value="final">Precio final</option>
+                </select><input className="w-1/2 rounded-lg border bg-white p-2" aria-label="Valor del descuento" inputMode="decimal" value={discountText}
+                  onChange={e => setDiscountText(e.target.value)} placeholder={discountMode === 'percent' ? '%' : 'Bs'} /></span>
+              </label>
+              {invalidDiscount ? <p role="alert" className="mt-2 text-rose-700">Revisa el importe y el límite autorizado.</p>
+                : discountMinor > 0 && <p className="mt-2 text-teal-800">Descuento −{money(discountMinor)}</p>}
+            </div>}
             <div className="flex items-center justify-between border-t pt-3 text-lg font-bold"><span>Total</span><span>{money(cartTotal)}</span></div><label className="block text-sm">Método de pago<select value={method} onChange={event => setMethod(event.target.value as typeof method)} className="mt-1 min-h-10 w-full rounded-lg border bg-white px-3"><option value="cash">Efectivo</option><option value="qr">QR (registro manual)</option><option value="mixed">Mixto</option></select></label>
             {method === 'mixed' && <label className="block text-sm">Parte en efectivo<input inputMode="decimal" value={cashMinorInput} onChange={event => setCashMinorInput(event.target.value)} placeholder="Bs" className="mt-1 min-h-10 w-full rounded-lg border px-3" /></label>}
             {method !== 'qr' && <label className="block text-sm">Efectivo recibido<input inputMode="decimal" value={cashReceivedInput} onChange={event => setCashReceivedInput(event.target.value)} placeholder="Bs" className="mt-1 min-h-10 w-full rounded-lg border px-3" /></label>}
-            <button type="button" disabled={!saleCart.length || !state.activeShift || saving} onClick={() => void submitSale()} className="min-h-11 w-full rounded-lg bg-slate-900 px-4 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Procesando…' : 'Cobrar y guardar venta'}</button>
+            <button type="button" disabled={!saleCart.length || !state.activeShift || saving || invalidDiscount} onClick={() => void submitSale()} className="min-h-11 w-full rounded-lg bg-slate-900 px-4 text-sm font-bold text-white disabled:opacity-50">{saving ? 'Procesando…' : 'Cobrar y guardar venta'}</button>
             {lastReceipt && <button type="button" onClick={() => setReceiptOpen(true)} className="min-h-10 w-full rounded-lg border px-4 text-sm font-semibold">Ver comprobante</button>}
             {lastSale && <p className="text-xs text-slate-500">Última venta: {lastSale.saleId} · cambio {money(lastSale.changeMinor)}</p>}
           </div>
         </section>}
         {activeSection === 'products' && <section className="grid gap-4 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.4fr)]">
-          <form onSubmit={event => void submitProduct(event)} className="space-y-3 rounded-2xl border bg-white p-4 sm:p-5">
-            <h2 className="text-lg font-bold">Registrar producto</h2>
-            <label className="block text-sm">Nombre<input required maxLength={100} value={productForm.name} onChange={event => setProductForm({ ...productForm, name: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label>
-            <label className="block text-sm">Categoría<input required maxLength={60} value={productForm.category} onChange={event => setProductForm({ ...productForm, category: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label>
-            <label className="block text-sm">SKU<input maxLength={48} value={productForm.sku} onChange={event => setProductForm({ ...productForm, sku: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label>
-            <label className="block text-sm">Modalidad<select value={productForm.soldBy} onChange={event => setProductForm({ ...productForm, soldBy: event.target.value as 'unit' | 'weight' })} className="mt-1 min-h-10 w-full rounded border bg-white px-3"><option value="unit">Por unidad</option><option value="weight">Por peso (precio por kg)</option></select></label>
-            <label className="block text-sm">Precio en Bs{productForm.soldBy === 'weight' && <span className="text-slate-500"> por kg</span>}<input required inputMode="decimal" value={productForm.price} onChange={event => setProductForm({ ...productForm, price: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label>
-            <button disabled={saving} className="min-h-11 w-full rounded-lg bg-slate-900 text-sm font-bold text-white disabled:opacity-50">Guardar producto</button>
-          </form>
+          <div className="min-w-0 space-y-4">
+            <ProductEditor key={editor.version} initial={state.products.find(p => p.id === editor.id)} variant={editor.variant}
+              products={state.products} busy={saving} submit={data => command('product','saveProduct',data)} cancel={() => editProduct()} />
+          </div>
+          <div className="min-w-0 space-y-4">
+          {role === 'owner' && <PriceBatch products={state.products} batch={state.lastPriceBatch} command={command} busy={saving} />}
           <div className="overflow-x-auto rounded-2xl border bg-white p-4 sm:p-5">
             <h2 className="mb-3 text-lg font-bold">Productos activos ({state.products.length})</h2>
             <table className="w-full min-w-[700px] text-left text-sm"><thead><tr className="border-b text-xs text-slate-500"><th className="p-2">Producto</th><th className="p-2">SKU</th><th className="p-2">Venta</th><th className="p-2">Precio</th><th className="p-2">Existencia</th><th className="p-2">Acción</th></tr></thead>
-              <tbody>{state.products.map(product => <tr key={product.id} className="border-b"><td className="p-2 font-semibold">{product.name}</td><td className="p-2">{product.sku || '—'}</td><td className="p-2">{product.soldBy === 'weight' ? 'Peso' : 'Unidad'}</td><td className="p-2">{money(product.priceMinor)}{product.soldBy === 'weight' ? ' / kg' : ''}</td><td className="p-2">{product.stockBase} {product.stockUnit}</td><td className="p-2"><button type="button" className="mr-2 min-h-9 rounded border px-3 text-xs font-semibold" disabled={!canPrintReport} onClick={() => setLabelId(product.id)}>Etiquetas</button><button type="button" disabled={saving} onClick={() => void archiveRetailProduct(product)} className="min-h-9 rounded border border-amber-300 px-3 text-xs font-semibold text-amber-900 disabled:opacity-50">Archivar</button></td></tr>)}</tbody>
+              <tbody>{state.products.map(product => <tr key={product.id} className="border-b"><td className="p-2 font-semibold">{product.name}</td><td className="p-2">{product.sku || '—'}</td><td className="p-2">{product.soldBy === 'weight' ? 'Peso' : 'Unidad'}</td><td className="p-2">{money(product.priceMinor)}{product.soldBy === 'weight' ? ' / kg' : ''}</td><td className="p-2">{available(product)} {product.components?.length ? 'combos' : product.stockUnit === 'g' ? 'g' : 'ud'}</td><td className="p-2"><button type="button" className="mr-2 min-h-9 rounded border px-3 text-xs font-semibold" disabled={!canPrintReport} onClick={() => setLabelId(product.id)}>Etiquetas</button>
+                <button type="button" className="mr-2 min-h-9 text-xs font-semibold text-teal-800" onClick={() => editProduct(product.id)}>Editar</button>
+                {!product.components?.length && <button type="button" className="mr-2 min-h-9 text-xs font-semibold text-teal-800" onClick={() => editProduct(product.id, true)}>+ Variante</button>}<button type="button" disabled={saving} onClick={() => void archiveRetailProduct(product)} className="min-h-9 rounded border border-amber-300 px-3 text-xs font-semibold text-amber-900 disabled:opacity-50">Archivar</button></td></tr>)}</tbody>
             </table>
             {state.products.length === 0 && <p className="rounded-xl border border-dashed p-6 text-center text-sm text-slate-600">No hay productos activos en esta sucursal.</p>}
             {state.archivedProducts.length > 0 && <section className="mt-5 border-t pt-4">
@@ -473,8 +527,9 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
               </li>)}</ul>
             </section>}
           </div>
+          </div>
         </section>}
-        {activeSection === 'inventory' && <section className="grid gap-4 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.4fr)]"><form onSubmit={event => void submitStock(event)} className="space-y-3 rounded-2xl border bg-white p-4 sm:p-5"><h2 className="text-lg font-bold">Ajuste de existencias</h2><label className="block text-sm">Producto<select required value={stockForm.productId} onChange={event => setStockForm({ ...stockForm, productId: event.target.value })} className="mt-1 min-h-10 w-full rounded border bg-white px-3"><option value="">Seleccionar</option>{state.products.map(product => <option key={product.id} value={product.id}>{product.name} · {product.stockUnit}</option>)}</select></label><label className="block text-sm">Movimiento<select value={stockForm.direction} onChange={event => setStockForm({ ...stockForm, direction: event.target.value as 'in' | 'out' })} className="mt-1 min-h-10 w-full rounded border bg-white px-3"><option value="in">Entrada</option><option value="out">Salida</option></select></label><label className="block text-sm">Cantidad entera<input required type="number" min="1" step="1" value={stockForm.quantity} onChange={event => setStockForm({ ...stockForm, quantity: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label><label className="block text-sm">Motivo<input required maxLength={160} value={stockForm.reason} onChange={event => setStockForm({ ...stockForm, reason: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label><button disabled={saving} className="min-h-11 w-full rounded-lg bg-slate-900 text-sm font-bold text-white disabled:opacity-50">Registrar movimiento auditado</button></form><div className="rounded-2xl border bg-white p-4 sm:p-5"><h2 className="text-lg font-bold">Existencias actuales</h2><ul className="mt-3 divide-y">{state.products.map(product => <li key={product.id} className="flex justify-between gap-3 py-3"><span>{product.name}<small className="block text-slate-500">{product.sku || product.category}</small></span><strong>{product.stockBase} {product.stockUnit}</strong></li>)}</ul></div></section>}
+        {activeSection === 'inventory' && <section className="grid gap-4 lg:grid-cols-[minmax(280px,0.8fr)_minmax(0,1.4fr)]"><form onSubmit={event => void submitStock(event)} className="space-y-3 rounded-2xl border bg-white p-4 sm:p-5"><h2 className="text-lg font-bold">Ajuste de existencias</h2><label className="block text-sm">Producto<select required value={stockForm.productId} onChange={event => setStockForm({ ...stockForm, productId: event.target.value })} className="mt-1 min-h-10 w-full rounded border bg-white px-3"><option value="">Seleccionar</option>{state.products.filter(p => !p.components?.length).map(product => <option key={product.id} value={product.id}>{product.name} · {product.stockUnit}</option>)}</select></label><label className="block text-sm">Movimiento<select value={stockForm.direction} onChange={event => setStockForm({ ...stockForm, direction: event.target.value as 'in' | 'out' })} className="mt-1 min-h-10 w-full rounded border bg-white px-3"><option value="in">Entrada</option><option value="out">Salida</option></select></label><label className="block text-sm">Cantidad entera<input required type="number" min="1" step="1" value={stockForm.quantity} onChange={event => setStockForm({ ...stockForm, quantity: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label><label className="block text-sm">Motivo<input required maxLength={160} value={stockForm.reason} onChange={event => setStockForm({ ...stockForm, reason: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label><button disabled={saving} className="min-h-11 w-full rounded-lg bg-slate-900 text-sm font-bold text-white disabled:opacity-50">Registrar movimiento auditado</button></form><div className="rounded-2xl border bg-white p-4 sm:p-5"><h2 className="text-lg font-bold">Existencias actuales</h2><ul className="mt-3 divide-y">{state.products.map(product => <li key={product.id} className="flex justify-between gap-3 py-3"><span>{product.name}<small className="block text-slate-500">{product.sku || product.category}</small></span><strong>{available(product)} {product.components?.length ? 'combos' : product.stockUnit === 'g' ? 'g' : 'ud'}</strong></li>)}</ul></div></section>}
         {activeSection === 'cash' && <section className="grid gap-4 lg:grid-cols-2"><div className="space-y-4 rounded-2xl border bg-white p-4 sm:p-5"><h2 className="text-lg font-bold">Caja del turno</h2>{state.activeShift ? <><dl className="grid gap-2 text-sm sm:grid-cols-2"><dt>Fondo inicial</dt><dd className="font-semibold">{money(state.activeShift.openingFloatMinor)}</dd><dt>Ventas en efectivo</dt><dd className="font-semibold">{money(state.activeShift.cashSalesMinor)}</dd><dt>Entradas manuales</dt><dd className="font-semibold">{money(state.activeShift.cashInMinor)}</dd><dt>Salidas manuales</dt><dd className="font-semibold">{money(state.activeShift.cashOutMinor)}</dd><dt>Ventas</dt><dd className="font-semibold">{state.activeShift.salesCount}</dd></dl><form onSubmit={event => void submitCashMovement(event)} className="space-y-2 border-t pt-3"><h3 className="font-bold">Movimiento de caja</h3><label className="block text-sm">Tipo<select value={movement.type} onChange={event => setMovement({ ...movement, type: event.target.value as 'income' | 'expense' })} className="mt-1 min-h-10 w-full rounded border bg-white px-3"><option value="income">Entrada</option><option value="expense">Salida</option></select></label><label className="block text-sm">Importe en Bs<input required inputMode="decimal" value={movement.amount} onChange={event => setMovement({ ...movement, amount: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label><label className="block text-sm">Motivo<input required maxLength={160} value={movement.reason} onChange={event => setMovement({ ...movement, reason: event.target.value })} className="mt-1 min-h-10 w-full rounded border px-3" /></label><button disabled={saving} className="min-h-10 rounded-lg border px-4 text-sm font-semibold disabled:opacity-50">Guardar movimiento</button></form><form onSubmit={event => { event.preventDefault(); const countedCashMinor = toMinor(countedCash); if (countedCashMinor === null) { setError('Importe contado inválido.'); return } void command('close', 'closeShift', { countedCashMinor }).then(result => { if (result) setCountedCash('') }) }} className="space-y-2 border-t pt-3"><h3 className="font-bold">Cerrar turno</h3><label className="block text-sm">Efectivo contado en Bs<input required inputMode="decimal" value={countedCash} onChange={event => setCountedCash(event.target.value)} className="mt-1 min-h-10 w-full rounded border px-3" /></label><button disabled={saving} className="min-h-10 rounded-lg bg-slate-900 px-4 text-sm font-bold text-white disabled:opacity-50">Guardar cierre</button></form></> : <form onSubmit={event => { event.preventDefault(); const openingFloatMinor = toMinor(openingFloat); if (openingFloatMinor === null) { setError('Fondo inicial inválido.'); return } void command('open', 'openShift', { openingFloatMinor }).then(result => { if (result) setOpeningFloat('') }) }} className="space-y-3"><p className="text-sm text-slate-600">No hay turno abierto. La apertura registra el fondo real indicado por el responsable.</p><label className="block text-sm">Fondo inicial en Bs<input required inputMode="decimal" value={openingFloat} onChange={event => setOpeningFloat(event.target.value)} className="mt-1 min-h-10 w-full rounded border px-3" /></label><button disabled={saving} className="min-h-11 w-full rounded-lg bg-slate-900 text-sm font-bold text-white disabled:opacity-50">Abrir turno</button></form>}</div><div className="rounded-2xl border bg-white p-4 sm:p-5"><h2 className="text-lg font-bold">Conciliación</h2>{state.activeShift && <p className="mt-2 text-sm text-slate-600">El efectivo esperado se calcula en el servidor desde el fondo, las ventas en efectivo y los movimientos confirmados. Egresos mayores al efectivo disponible se rechazan.</p>}<p className="mt-3 text-xs text-slate-500">Los pagos QR se registran como método no efectivo; no se conecta un QR bancario.</p></div></section>}
         {activeSection === 'reports' && <section className="space-y-4 rounded-2xl border bg-white p-4 sm:p-5">
           <header><h2 className="text-lg font-bold">Ventas, productos y caja</h2><p className="text-sm text-slate-600">Consulta inclusiva por fechas en la zona horaria de la empresa. Los resultados se validan en el servidor por rol, sucursal y capacidades.</p></header>
@@ -492,7 +547,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
               <div className="rounded-xl bg-slate-50 p-3"><span className="text-xs text-slate-600">Efectivo</span><strong className="block text-lg">{money(reportSales.reduce((total, sale) => total + sale.cashMinor, 0))}</strong></div>
               <div className="rounded-xl bg-slate-50 p-3"><span className="text-xs text-slate-600">QR</span><strong className="block text-lg">{money(reportSales.reduce((total, sale) => total + sale.qrMinor, 0))}</strong></div>
             </div>}
-            {reportSales.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs text-slate-500"><th className="p-2">Fecha</th><th className="p-2">Venta</th><th className="p-2">Método</th><th className="p-2">Total</th><th className="p-2">Cambio</th></tr></thead><tbody>{reportSales.map(sale => <tr key={sale.id} className="border-b"><td className="p-2">{new Date(sale.createdAt).toLocaleString('es-BO', { timeZone })}</td><td className="p-2">{sale.id}</td><td className="p-2">{sale.method.toUpperCase()}</td><td className="p-2 font-semibold">{money(sale.totalMinor)}</td><td className="p-2">{money(sale.changeMinor)}</td></tr>)}</tbody></table></div>}
+            {reportSales.length > 0 && <div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs text-slate-500"><th className="p-2">Fecha</th><th className="p-2">Venta</th><th className="p-2">Método</th><th className="p-2">Descuento</th><th className="p-2">Total</th><th className="p-2">Cambio</th></tr></thead><tbody>{reportSales.map(sale => <tr key={sale.id} className="border-b"><td className="p-2">{new Date(sale.createdAt).toLocaleString('es-BO', { timeZone })}</td><td className="p-2">{sale.id}</td><td className="p-2">{sale.method.toUpperCase()}</td><td className="p-2">{money(sale.discountMinor || 0)}</td><td className="p-2 font-semibold">{money(sale.totalMinor)}</td><td className="p-2">{money(sale.changeMinor)}</td></tr>)}</tbody></table></div>}
             {reportHasMore && reportPageCount < 100 && <button type="button" onClick={() => void loadReportPage(false)} disabled={reportLoading || saving} className="min-h-10 rounded-lg border px-4 text-sm font-semibold disabled:opacity-50">{reportLoading ? 'Cargando…' : 'Cargar siguiente página'}</button>}
             {reportHasMore && reportPageCount >= 100 && <p className="text-sm text-amber-900">El periodo supera el límite seguro de 10.000 ventas. Reduce las fechas para obtener un reporte completo.</p>}
             {canUseReportCapability(getActiveTenant()?.tenant, 'reports.detailed') && reportComplete && <section className="rounded-xl border p-3"><h3 className="font-bold">Productos más vendidos</h3><ul className="mt-2 divide-y">{reportSheets.find(sheet => sheet.name === 'Productos vendidos')?.rows.map((row, index) => <li key={index} className="flex justify-between gap-3 py-2 text-sm"><span>{row[0]} · {row[1]} {row[2]}</span><strong>{money(Number(row[3]) * 100)}</strong></li>)}</ul>{reportSheets.find(sheet => sheet.name === 'Productos vendidos')?.rows.length === 0 && <p className="mt-2 text-sm text-slate-600">Sin productos vendidos en el periodo.</p>}</section>}
@@ -521,6 +576,9 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
             {memberNotice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{memberNotice}</p>}
             {members.length ? <ul className="divide-y">{members.map(member => <li key={member.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
               <div className="min-w-0"><strong className="block truncate text-sm">{member.displayName || member.email}</strong><span className="block truncate text-xs text-slate-600">{member.email} · {member.roleId} · {member.status === 'active' ? 'Activo' : 'Desactivado'}</span></div>
+              {role === 'owner' && member.roleId !== 'owner' && member.branchIds?.includes(branchId) &&
+                <DiscountLimit key={member.id + '-' + (member.retailDiscountLimits?.[branchId] || 0)} memberId={member.id}
+                  limit={member.retailDiscountLimits?.[branchId] || 0} busy={saving} command={command} />}
               {member.id !== uid && <div className="flex flex-wrap items-center gap-2">
                 <select aria-label={`Rol de ${member.displayName || member.email}`} disabled={memberSaving} value={memberRoleDrafts[member.id] || member.roleId} onChange={event => setMemberRoleDrafts(current => ({ ...current, [member.id]: event.target.value as typeof memberForm.roleId }))} className="min-h-9 rounded border bg-white px-2 text-xs"><option value="cashier">Caja</option><option value="sales">Ventas</option><option value="inventory">Inventario</option>{role === 'owner' && <option value="admin">Administrador</option>}</select>
                 <button type="button" disabled={memberSaving} onClick={() => void saveMemberRole(member)} className="min-h-9 rounded border px-3 text-xs font-semibold disabled:opacity-50">Guardar rol</button>
@@ -561,7 +619,7 @@ export function QuickRetailExperience({ tenantId, branchId, uid, userName, role,
         </section>}
       </>}
     </div>
-    {canPrintReport && labelProduct && <RetailLabels product={labelProduct} company={documentContext.companyName}
+    {canPrintReport && labelProduct && <RetailLabels scope={JSON.stringify([tenantId, branchId, uid])} product={labelProduct} company={documentContext.companyName}
       duplicate={state.products.some(p => p.id !== labelId && p.sku === labelProduct.sku)}
       onClose={() => setLabelId('')} />}
     {receiptData && <CanonicalReceiptModal

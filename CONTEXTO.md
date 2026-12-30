@@ -1,5 +1,9 @@
 # Continuidad del proyecto PACHAX
 
+## Comercio · catálogo y ventas · 30/12/2026
+
+Rama codex/comercio-cuentas-polar. Variantes, combinados con descuento de componentes, descuentos por empleado, precios por lote con reversión, confirmación QR manual y calibración local. El informe por SKU distribuye el descuento en centavos. Ver [detalle y pendientes](docs/COMERCIO-POLAR.md). Pasaron cuatro pruebas simuladas, TypeScript, compilación de emulador y comprobación móvil con datos de prueba. Sin PR ni producción.
+
 ## Comercio · tickets y precios · 29/12/2026
 
 Segunda fase en rama. Vista previa térmica y logo monocromo de empresa en 58/80 mm, plantillas rápidas desde Bs 220, precio de Polar en USD separado. Prueba de vista previa móvil y raster en Chromium. Sin cambios en Expreso Punata, datos comerciales ni producción. Ver [alcance y pendientes](docs/COMERCIO-POLAR.md).
